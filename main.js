@@ -556,9 +556,10 @@ async function setupTool() {
   let lastDeg = 0;
   let draggedItemId = null;
   let draggedBowOffset = 0;
-  let initialPos = null;
-  let initialRot = 0;
-  let lastTokenUpdate = 0;
+  let itemInteraction = null;
+
+  let isUpdatingLocal = false;
+  let lastLocalUpdate = 0;
   let lastBroadcast = 0;
   let didBroadcast = false;
 
@@ -576,18 +577,18 @@ async function setupTool() {
           typeof target.metadata?.[BOW_OFFSET_KEY] === "number"
             ? target.metadata[BOW_OFFSET_KEY]
             : 0;
-        initialPos = { ...target.position };
-        initialRot = target.rotation || 0;
         startPos = { ...target.position };
+        itemInteraction = await OBR.interaction.startItemInteraction(target);
       } else {
         draggedItemId = null;
         draggedBowOffset = 0;
-        initialPos = null;
+        itemInteraction = null;
         startPos = event.pointerPosition;
       }
 
       lastEndPos = null;
-      lastTokenUpdate = 0;
+      isUpdatingLocal = false;
+      lastLocalUpdate = 0;
       didBroadcast = !hideRuler;
       lastBroadcast = 0;
       gridDpi = await OBR.scene.grid.getDpi();
@@ -609,19 +610,20 @@ async function setupTool() {
       lastEndPos = endPos;
       lastDeg = deg;
 
-      const now = Date.now();
-      // Плавное перемещение и поворот самой фишки за курсором
-      if (draggedItemId && pxDist > 5 && now - lastTokenUpdate > 35) {
-        lastTokenUpdate = now;
-        const targetId = draggedItemId;
+      // Плавное локальное перемещение фишки (как в инструменте Move, без лагов)
+      if (itemInteraction && pxDist > 5) {
+        const [update] = itemInteraction;
         const nextRot = (deg + draggedBowOffset + 360) % 360;
-        OBR.scene.items.updateItems([targetId], (items) => {
-          for (const item of items) {
-            item.position = endPos;
-            item.rotation = nextRot;
-          }
+        update((draft) => {
+          draft.position = endPos;
+          draft.rotation = nextRot;
         });
       }
+
+      const now = Date.now();
+      if (isUpdatingLocal || now - lastLocalUpdate < 25) return;
+      lastLocalUpdate = now;
+      isUpdatingLocal = true;
 
       let diff = Math.abs(rhumbIndex - currentWindFrom);
       if (diff > 16) diff = 32 - diff;
@@ -640,18 +642,22 @@ async function setupTool() {
       lines.push(`${feet} фт • ${rangeBand}`);
       const text = lines.join("\n");
 
-      await OBR.scene.local.updateItems([lineId, labelId], (items) => {
-        for (const item of items) {
-          if (item.id === lineId) {
-            item.points = [startPos, endPos];
-          } else if (item.id === labelId) {
-            item.position = { x: endPos.x, y: endPos.y - 32 };
-            item.text.plainText = text;
+      try {
+        await OBR.scene.local.updateItems([lineId, labelId], (items) => {
+          for (const item of items) {
+            if (item.id === lineId) {
+              item.points = [startPos, endPos];
+            } else if (item.id === labelId) {
+              item.position = { x: endPos.x, y: endPos.y - 32 };
+              item.text.plainText = text;
+            }
           }
-        }
-      });
+        });
+      } finally {
+        isUpdatingLocal = false;
+      }
 
-      if (!hideRuler && now - lastBroadcast > 45) {
+      if (!hideRuler && now - lastBroadcast > 60) {
         lastBroadcast = now;
         didBroadcast = true;
         OBR.broadcast.sendMessage(
@@ -668,11 +674,17 @@ async function setupTool() {
       const targetDeg = lastDeg;
       const originPos = startPos;
       const bowOffset = draggedBowOffset;
+      const interaction = itemInteraction;
 
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
-      initialPos = null;
+      itemInteraction = null;
+
+      if (interaction) {
+        const [, stop] = interaction;
+        stop();
+      }
 
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
@@ -684,6 +696,7 @@ async function setupTool() {
         );
       }
 
+      // Один единственный запрос на сохранение финальной позиции
       if (itemIdToMove && targetPos && originPos) {
         const movedPx = Math.hypot(targetPos.x - originPos.x, targetPos.y - originPos.y);
         if (movedPx > 5) {
@@ -698,14 +711,15 @@ async function setupTool() {
     },
 
     async onToolDragCancel() {
-      const itemIdToRestore = draggedItemId;
-      const restorePos = initialPos;
-      const restoreRot = initialRot;
-
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
-      initialPos = null;
+
+      if (itemInteraction) {
+        const [, stop] = itemInteraction;
+        stop();
+        itemInteraction = null;
+      }
 
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
@@ -715,15 +729,6 @@ async function setupTool() {
           { type: "end", playerId: myPlayerId },
           { destination: "REMOTE" }
         );
-      }
-
-      if (itemIdToRestore && restorePos) {
-        await OBR.scene.items.updateItems([itemIdToRestore], (items) => {
-          for (const item of items) {
-            item.position = restorePos;
-            item.rotation = restoreRot;
-          }
-        });
       }
     }
   });
