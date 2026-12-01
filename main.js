@@ -4,7 +4,10 @@ const ID = "kisaaj.pirate-compass";
 const WIND_DIR_KEY = `${ID}/windFromIndex`;
 const WIND_FORCE_KEY = `${ID}/windForceIndex`;
 const FEET_PER_CELL_KEY = `${ID}/feetPerCell`;
+const BOW_OFFSET_KEY = `${ID}/bowOffset`;
 const BROADCAST_CHANNEL = `${ID}/ruler`;
+
+const MOVABLE_LAYERS = new Set(["CHARACTER", "MOUNT", "PROP"]);
 
 const RHUMBS = [
   "С (N)", "СкВ (NbE)", "ССВ (NNE)", "СВкС (NEbN)",
@@ -244,6 +247,7 @@ let isGM = false;
 let myPlayerId = "";
 let myPlayerColor = "#6ea8fe";
 let hideRuler = false;
+let moveTokenEnabled = true;
 
 let currentWindFrom = 0;
 let currentWindForce = 3;
@@ -368,6 +372,10 @@ function initUI() {
     hideRuler = e.target.checked;
   });
 
+  document.getElementById("moveToken").addEventListener("change", (e) => {
+    moveTokenEnabled = e.target.checked;
+  });
+
   document.getElementById("randomWindBtn").addEventListener("click", async () => {
     if (!isGM) return;
     const d100 = Math.floor(Math.random() * 100) + 1;
@@ -459,6 +467,35 @@ function setupBroadcastListener() {
   });
 }
 
+async function setupContextMenu() {
+  const iconUrl = new URL("./icon.svg", window.location.href).href;
+
+  await OBR.contextMenu.create({
+    id: `${ID}/set-bow`,
+    icons: [
+      {
+        icon: iconUrl,
+        label: "Задать нос (смотрит на Север)",
+        filter: {
+          every: [
+            { key: "layer", value: "CHARACTER", coordinator: "||" },
+            { key: "layer", value: "MOUNT", coordinator: "||" },
+            { key: "layer", value: "PROP" }
+          ]
+        }
+      }
+    ],
+    async onClick(context) {
+      await OBR.scene.items.updateItems(context.items, (items) => {
+        for (const item of items) {
+          item.metadata[BOW_OFFSET_KEY] = item.rotation || 0;
+        }
+      });
+      await OBR.notification.show("Нос корабля запомнен (текущий поворот = Север)", "SUCCESS");
+    }
+  });
+}
+
 async function setupTool() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
@@ -469,16 +506,29 @@ async function setupTool() {
   });
 
   let startPos = null;
+  let lastEndPos = null;
+  let lastDeg = 0;
+  let draggedItemId = null;
   let lastBroadcast = 0;
   let didBroadcast = false;
+
   const lineId = `${ID}/line/local`;
   const labelId = `${ID}/label/local`;
 
   await OBR.tool.createMode({
     id: `${ID}/mode`,
-    icons: [{ icon: iconUrl, label: "Измерить курс и дистанцию" }],
+    icons: [{ icon: iconUrl, label: "Измерить курс и переместить" }],
     async onToolDragStart(_, event) {
-      startPos = event.pointerPosition;
+      const target = event.target;
+      if (moveTokenEnabled && target && !target.locked && MOVABLE_LAYERS.has(target.layer)) {
+        draggedItemId = target.id;
+        startPos = target.position;
+      } else {
+        draggedItemId = null;
+        startPos = event.pointerPosition;
+      }
+
+      lastEndPos = null;
       didBroadcast = !hideRuler;
       lastBroadcast = 0;
       gridDpi = await OBR.scene.grid.getDpi();
@@ -495,6 +545,9 @@ async function setupTool() {
 
       const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
       const rhumbIndex = Math.round(deg / 11.25) % 32;
+
+      lastEndPos = endPos;
+      lastDeg = deg;
 
       let diff = Math.abs(rhumbIndex - currentWindFrom);
       if (diff > 16) diff = 32 - diff;
@@ -538,7 +591,15 @@ async function setupTool() {
     },
 
     async onToolDragEnd() {
+      const itemIdToMove = draggedItemId;
+      const targetPos = lastEndPos;
+      const targetDeg = lastDeg;
+      const originPos = startPos;
+
       startPos = null;
+      lastEndPos = null;
+      draggedItemId = null;
+
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
         didBroadcast = false;
@@ -548,10 +609,29 @@ async function setupTool() {
           { destination: "REMOTE" }
         );
       }
+
+      if (itemIdToMove && targetPos && originPos) {
+        const movedPx = Math.hypot(targetPos.x - originPos.x, targetPos.y - originPos.y);
+        if (movedPx > 5) {
+          await OBR.scene.items.updateItems([itemIdToMove], (items) => {
+            for (const item of items) {
+              const bowOffset =
+                typeof item.metadata?.[BOW_OFFSET_KEY] === "number"
+                  ? item.metadata[BOW_OFFSET_KEY]
+                  : 0;
+              item.position = targetPos;
+              item.rotation = (targetDeg + bowOffset + 360) % 360;
+            }
+          });
+        }
+      }
     },
 
     async onToolDragCancel() {
       startPos = null;
+      lastEndPos = null;
+      draggedItemId = null;
+
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
         didBroadcast = false;
@@ -590,5 +670,6 @@ OBR.onReady(async () => {
   OBR.room.onMetadataChange(syncFromMetadata);
 
   setupBroadcastListener();
+  await setupContextMenu();
   await setupTool();
 });
