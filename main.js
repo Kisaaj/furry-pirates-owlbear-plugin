@@ -487,53 +487,57 @@ async function setupContextMenu() {
       }
     ],
     async onClick(context) {
-      const targetIds = new Set(context.items.map((i) => i.id));
+      try {
+        const targetIds = new Set(context.items.map((i) => i.id));
 
-      // Удаляем старые стрелки носа у выбранных фишек, если они уже были
-      const existingArrows = await OBR.scene.items.getItems(
-        (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
-      );
-      if (existingArrows.length > 0) {
-        await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
-      }
-
-      // Запоминаем текущий угол фишки как "Север"
-      await OBR.scene.items.updateItems(context.items, (items) => {
-        for (const item of items) {
-          item.metadata[BOW_OFFSET_KEY] = item.rotation || 0;
+        const existingArrows = await OBR.scene.items.getItems(
+          (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
+        );
+        if (existingArrows.length > 0) {
+          await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
         }
-      });
 
-      // Создаём небольшую стрелку-треугольник прямо перед носом (сверху)
-      const newArrows = [];
-      for (const item of context.items) {
-        const bounds = await OBR.scene.items.getItemBounds([item.id]);
-        const arrowSize = Math.max(18, Math.min(36, Math.round(bounds.width * 0.16)));
+        await OBR.scene.items.updateItems(context.items, (items) => {
+          for (const item of items) {
+            item.metadata[BOW_OFFSET_KEY] = item.rotation || 0;
+          }
+        });
 
-        const arrow = buildShape()
-          .shapeType("TRIANGLE")
-          .width(arrowSize)
-          .height(arrowSize)
-          .position({ x: bounds.center.x, y: bounds.min.y - arrowSize * 0.55 })
-          .fillColor("#ff5252")
-          .fillOpacity(0.95)
-          .strokeColor("#ffffff")
-          .strokeWidth(2)
-          .layer("ATTACHMENT")
-          .attachedTo(item.id)
-          .locked(true)
-          .disableHit(true)
-          .metadata({ [BOW_ARROW_FOR_KEY]: item.id })
-          .build();
+        const newArrows = [];
+        for (const item of context.items) {
+          const bounds = await OBR.scene.items.getItemBounds([item.id]);
+          const arrowSize = Math.max(24, Math.min(60, Math.round(bounds.width * 0.2)));
 
-        newArrows.push(arrow);
+          const arrow = buildShape()
+            .shapeType("TRIANGLE")
+            .width(arrowSize)
+            .height(arrowSize)
+            .position({
+              x: bounds.center.x - arrowSize / 2,
+              y: bounds.min.y - arrowSize * 0.65
+            })
+            .fillColor("#ff5252")
+            .fillOpacity(0.95)
+            .strokeColor("#ffffff")
+            .strokeWidth(2)
+            .layer("ATTACHMENT")
+            .attachedTo(item.id)
+            .locked(true)
+            .disableHit(true)
+            .metadata({ [BOW_ARROW_FOR_KEY]: item.id })
+            .build();
+
+          newArrows.push(arrow);
+        }
+
+        if (newArrows.length > 0) {
+          await OBR.scene.items.addItems(newArrows);
+        }
+
+        await OBR.notification.show("Нос корабля задан (стрелка прикреплена)", "SUCCESS");
+      } catch (err) {
+        await OBR.notification.show(`Ошибка: ${err.message}`, "ERROR");
       }
-
-      if (newArrows.length > 0) {
-        await OBR.scene.items.addItems(newArrows);
-      }
-
-      await OBR.notification.show("Нос корабля задан (стрелка прикреплена)", "SUCCESS");
     }
   });
 }
@@ -552,7 +556,9 @@ async function setupTool() {
   let lastDeg = 0;
   let draggedItemId = null;
   let draggedBowOffset = 0;
-  let itemInteraction = null;
+  let initialPos = null;
+  let initialRot = 0;
+  let lastTokenUpdate = 0;
   let lastBroadcast = 0;
   let didBroadcast = false;
 
@@ -570,16 +576,18 @@ async function setupTool() {
           typeof target.metadata?.[BOW_OFFSET_KEY] === "number"
             ? target.metadata[BOW_OFFSET_KEY]
             : 0;
-        startPos = target.position;
-        itemInteraction = await OBR.interaction.startItemInteraction(target);
+        initialPos = { ...target.position };
+        initialRot = target.rotation || 0;
+        startPos = { ...target.position };
       } else {
         draggedItemId = null;
         draggedBowOffset = 0;
-        itemInteraction = null;
+        initialPos = null;
         startPos = event.pointerPosition;
       }
 
       lastEndPos = null;
+      lastTokenUpdate = 0;
       didBroadcast = !hideRuler;
       lastBroadcast = 0;
       gridDpi = await OBR.scene.grid.getDpi();
@@ -601,12 +609,17 @@ async function setupTool() {
       lastEndPos = endPos;
       lastDeg = deg;
 
-      // Плавное перемещение и поворот фишки прямо за курсором
-      if (itemInteraction && pxDist > 5) {
-        const [update] = itemInteraction;
-        update((draft) => {
-          draft.position = endPos;
-          draft.rotation = (deg + draggedBowOffset + 360) % 360;
+      const now = Date.now();
+      // Плавное перемещение и поворот самой фишки за курсором
+      if (draggedItemId && pxDist > 5 && now - lastTokenUpdate > 35) {
+        lastTokenUpdate = now;
+        const targetId = draggedItemId;
+        const nextRot = (deg + draggedBowOffset + 360) % 360;
+        OBR.scene.items.updateItems([targetId], (items) => {
+          for (const item of items) {
+            item.position = endPos;
+            item.rotation = nextRot;
+          }
         });
       }
 
@@ -638,7 +651,6 @@ async function setupTool() {
         }
       });
 
-      const now = Date.now();
       if (!hideRuler && now - lastBroadcast > 45) {
         lastBroadcast = now;
         didBroadcast = true;
@@ -656,17 +668,11 @@ async function setupTool() {
       const targetDeg = lastDeg;
       const originPos = startPos;
       const bowOffset = draggedBowOffset;
-      const interaction = itemInteraction;
 
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
-      itemInteraction = null;
-
-      if (interaction) {
-        const [, stop] = interaction;
-        stop();
-      }
+      initialPos = null;
 
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
@@ -692,15 +698,14 @@ async function setupTool() {
     },
 
     async onToolDragCancel() {
+      const itemIdToRestore = draggedItemId;
+      const restorePos = initialPos;
+      const restoreRot = initialRot;
+
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
-
-      if (itemInteraction) {
-        const [, stop] = itemInteraction;
-        stop();
-        itemInteraction = null;
-      }
+      initialPos = null;
 
       await OBR.scene.local.deleteItems([lineId, labelId]);
       if (didBroadcast) {
@@ -710,6 +715,15 @@ async function setupTool() {
           { type: "end", playerId: myPlayerId },
           { destination: "REMOTE" }
         );
+      }
+
+      if (itemIdToRestore && restorePos) {
+        await OBR.scene.items.updateItems([itemIdToRestore], (items) => {
+          for (const item of items) {
+            item.position = restorePos;
+            item.rotation = restoreRot;
+          }
+        });
       }
     }
   });
