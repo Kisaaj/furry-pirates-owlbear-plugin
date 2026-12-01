@@ -259,9 +259,6 @@ let sailMode = 0;
 let feetPerCell = 100;
 let gridDpi = 150;
 
-const remoteRulers = new Set();
-const remoteTimers = new Map();
-
 function getPointOfSail(diffRhumbs) {
   if (diffRhumbs >= 14) return { name: "Фордевинд", col: 0 };
   if (diffRhumbs >= 10) return { name: "Бакштаг", col: 1 };
@@ -563,6 +560,7 @@ async function setupTool() {
   let startPos = null;
   let lastEndPos = null;
   let lastDeg = 0;
+  let lastShiftKey = false;
   let draggedItemId = null;
   let draggedBowOffset = 0;
   let interaction = null;
@@ -597,6 +595,7 @@ async function setupTool() {
       }
 
       lastEndPos = null;
+      lastShiftKey = Boolean(event.shiftKey);
       lastLocalUpdate = 0;
       lastBroadcast = 0;
       didBroadcast = false;
@@ -615,10 +614,8 @@ async function setupTool() {
       const label = buildLabelItem(labelId, startPos, "");
 
       if (isPrivateDrag) {
-        // Скрытый режим: и линия, и подпись только локально
         await OBR.scene.local.addItems([line, label]);
       } else {
-        // Общий режим: линия в interaction (60 FPS для всех), подпись локально + broadcast
         interactionItems.push(line);
         await OBR.scene.local.addItems([label]);
       }
@@ -639,9 +636,11 @@ async function setupTool() {
 
       const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
       const rhumbIndex = Math.round(deg / 11.25) % 32;
+      const rotateOnly = Boolean(event.shiftKey);
 
       lastEndPos = endPos;
       lastDeg = deg;
+      lastShiftKey = rotateOnly;
 
       let diff = Math.abs(rhumbIndex - currentWindFrom);
       if (diff > 16) diff = 32 - diff;
@@ -657,12 +656,11 @@ async function setupTool() {
         `${diff} румб. от ветра • ${pos.name}`
       ];
       if (speedLine) lines.push(speedLine);
-      lines.push(`${feet} фт • ${rangeBand}`);
+      lines.push(rotateOnly ? "Поворот на месте (Shift)" : `${feet} фт • ${rangeBand}`);
       const text = lines.join("\n");
 
       const nextRot = (deg + draggedBowOffset + 360) % 360;
 
-      // Плавное движение фишки и общей линии (60 FPS)
       if (interaction) {
         const [update] = interaction;
         update((drafts) => {
@@ -670,7 +668,7 @@ async function setupTool() {
             if (item.id === lineId) {
               item.points = [startPos, endPos];
             } else if (draggedItemId && item.id === draggedItemId && pxDist > 5) {
-              item.position = endPos;
+              item.position = rotateOnly ? startPos : endPos;
               item.rotation = nextRot;
             }
           }
@@ -678,7 +676,6 @@ async function setupTool() {
       }
 
       const now = Date.now();
-      // Обновление локальной подписи (и скрытой линии, если включена галочка)
       if (now - lastLocalUpdate > 35) {
         lastLocalUpdate = now;
         const idsToUpdate = isPrivateDrag ? [lineId, labelId] : [labelId];
@@ -694,7 +691,6 @@ async function setupTool() {
         });
       }
 
-      // Отправка текста подписи другим игрокам
       if (!isPrivateDrag && now - lastBroadcast > 60) {
         lastBroadcast = now;
         didBroadcast = true;
@@ -706,12 +702,13 @@ async function setupTool() {
       }
     },
 
-    async onToolDragEnd() {
+    async onToolDragEnd(_, event) {
       const itemIdToMove = draggedItemId;
       const targetPos = lastEndPos;
       const targetDeg = lastDeg;
       const originPos = startPos;
       const bowOffset = draggedBowOffset;
+      const rotateOnly = Boolean(event?.shiftKey ?? lastShiftKey);
       const activeInteraction = interaction;
       const wasPrivate = isPrivateDrag;
 
@@ -743,7 +740,9 @@ async function setupTool() {
         if (movedPx > 5) {
           await OBR.scene.items.updateItems([itemIdToMove], (items) => {
             for (const item of items) {
-              item.position = targetPos;
+              if (!rotateOnly) {
+                item.position = targetPos;
+              }
               item.rotation = (targetDeg + bowOffset + 360) % 360;
             }
           });
