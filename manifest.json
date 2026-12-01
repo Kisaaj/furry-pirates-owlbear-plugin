@@ -1,0 +1,13 @@
+{
+  "name": "Furry Pirates: Компас (32 румба)",
+  "version": "1.1.0",
+  "manifest_version": 1,
+  "description": "32-румбовый компас, ветер, скорости судов и дальномер для Furry Pirates",
+  "action": {
+    "title": "Компас и ветер",
+    "icon": "/furry-pirates-owlbear-plugin/icon.svg",
+    "popover": "/furry-pirates-owlbear-plugin/index.html",
+    "height": 490,
+    "width": 300
+  }
+}

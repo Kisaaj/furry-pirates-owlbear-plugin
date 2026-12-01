@@ -1,0 +1,473 @@
+import OBR, { buildCurve, buildLabel } from "https://esm.sh/@owlbear-rodeo/sdk@2.4.0";
+
+const ID = "kisaaj.pirate-compass";
+const WIND_DIR_KEY = `${ID}/windFromIndex`;
+const WIND_FORCE_KEY = `${ID}/windForceIndex`;
+
+const RHUMBS = [
+  "С (N)", "СкВ (NbE)", "ССВ (NNE)", "СВкС (NEbN)",
+  "СВ (NE)", "СВкВ (NEbE)", "ВСВ (ENE)", "ВкС (EbN)",
+  "В (E)", "ВкЮ (EbS)", "ВЮВ (ESE)", "ЮВкВ (SEbE)",
+  "ЮВ (SE)", "ЮВкЮ (SEbS)", "ЮЮВ (SSE)", "ЮкВ (SbE)",
+  "Ю (S)", "ЮкЗ (SbW)", "ЮЮЗ (SSW)", "ЮЗкЮ (SWbS)",
+  "ЮЗ (SW)", "ЮЗкЗ (SWbW)", "ЗЮЗ (WSW)", "ЗкЮ (WbS)",
+  "З (W)", "ЗкС (WbN)", "ЗСЗ (WNW)", "СЗкЗ (NWbW)",
+  "СЗ (NW)", "СЗкС (NWbN)", "ССЗ (NNW)", "СкЗ (NbW)"
+];
+
+const WIND_FORCES = [
+  "Полный штиль",
+  "Слабый ветерок",
+  "Лёгкий ветер",
+  "Ровный ветер",
+  "Умеренный ветер",
+  "Сильный ветер",
+  "Шторм"
+];
+
+// Скорости: [Полные, Боевые] для курсов [Фордевинд, Бакштаг, Галфвинд, Бейдевинд, Крутой бейдевинд, Дрейф]
+// Индексы ветра 1..6 (0 = Полный штиль)
+const SHIPS = {
+  none: { name: "— Только компас —", turn: "—" },
+  east_indian: {
+    name: "Ост-индский корабль (прямые)", turn: "1 румб/мин",
+    speeds: {
+      1: ["1.6/0.7", "2.1/0.9", "1.6/0.7", "1.1/0.4", "-0.1/-0.1", "-0.1/-0.1"],
+      2: ["3.3/1.3", "4.0/1.6", "2.9/1.1", "1.4/0.5", "-0.3/-0.3", "-0.3/-0.3"],
+      3: ["4.5/1.8", "5.5/2.2", "4.0/1.6", "2.5/1.0", "-0.4/-0.5", "-0.5/-0.5"],
+      4: ["5.5/2.2", "10.0/4.0", "7.0/2.8", "3.5/1.4", "-0.6/-0.6", "-0.6/-0.6"],
+      5: ["9.1/3.6", "12.2/4.9", "9.5/3.8", "5.0/2.0", "-0.8/-0.8", "-0.8/-0.8"],
+      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  warship_1: {
+    name: "Военный 1-го ранга (прямые)", turn: "1 румб/мин",
+    speeds: {
+      1: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.1/-0.1", "-0.1/-0.1"],
+      2: ["3.3/1.3", "4.0/1.6", "3.0/1.2", "1.5/0.6", "-0.3/-0.3", "-0.3/-0.3"],
+      3: ["4.5/1.8", "5.5/2.2", "4.0/1.6", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      4: ["5.5/2.2", "9.8/3.9", "7.0/2.8", "3.5/1.4", "-0.5/-0.5", "-0.5/-0.5"],
+      5: ["8.0/3.2", "11.8/4.7", "9.5/3.8", "5.0/2.0", "-0.7/-0.7", "-0.7/-0.7"],
+      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  warship_2: {
+    name: "Военный 2-го ранга (прямые)", turn: "1 румб/мин",
+    speeds: {
+      1: ["1.6/0.7", "2.1/0.9", "1.6/0.7", "1.1/0.4", "-0.2/-0.2", "-0.2/-0.2"],
+      2: ["3.4/1.4", "4.1/1.7", "3.1/1.2", "1.5/0.6", "-0.3/-0.3", "-0.3/-0.3"],
+      3: ["4.6/1.9", "5.6/2.3", "4.1/1.6", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      4: ["5.6/2.3", "10.0/4.0", "7.3/2.9", "3.5/1.4", "-0.5/-0.5", "-0.5/-0.5"],
+      5: ["9.1/3.6", "12.0/4.8", "9.5/3.8", "5.0/2.0", "-0.8/-0.8", "-0.8/-0.8"],
+      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  warship_3: {
+    name: "Военный 3-го ранга (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["1.8/0.7", "2.3/0.9", "2.0/0.8", "1.0/0.4", "-0.2/-0.2", "-0.2/-0.2"],
+      2: ["3.5/1.4", "4.5/1.8", "3.8/1.3", "2.3/0.9", "-0.4/-0.4", "-0.4/-0.4"],
+      3: ["4.8/1.9", "6.0/2.4", "5.0/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"],
+      4: ["6.0/2.4", "10.5/4.2", "7.5/3.0", "3.8/1.5", "-0.6/-0.6", "-0.6/-0.6"],
+      5: ["10.2/4.1", "12.8/5.1", "9.3/3.7", "5.3/2.1", "-1.0/-1.0", "-1.0/-1.0"],
+      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  warship_4: {
+    name: "Военный 4-го ранга (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["2.0/0.8", "2.5/1.0", "2.0/0.8", "1.3/0.5", "-0.2/-0.2", "-0.2/-0.2"],
+      2: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      3: ["5.0/2.0", "6.5/2.6", "5.0/2.0", "3.3/1.3", "-0.5/-0.5", "-0.5/-0.5"],
+      4: ["6.3/2.5", "8.0/3.2", "6.0/2.4", "4.0/1.6", "-0.6/-0.6", "-0.6/-0.6"],
+      5: ["8.8/3.5", "11.0/4.4", "8.3/3.3", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
+      6: ["4.5/1.8", "5.5/2.2", "4.3/1.7", "3.3/1.3", "-0.4/-0.4", "-0.4/-0.4"]
+    }
+  },
+  brig: {
+    name: "Бриг (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["1.8/0.7", "2.3/0.9", "1.8/0.7", "1.3/0.5", "-0.4/-0.4", "-0.4/-0.4"],
+      2: ["2.5/1.0", "3.0/1.2", "2.3/0.9", "1.5/0.6", "-0.5/-0.5", "-0.5/-0.5"],
+      3: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      4: ["5.5/2.2", "8.0/3.2", "6.0/2.4", "3.5/1.4", "-1.0/-1.0", "-1.0/-1.0"],
+      5: ["10.0/4.0", "10.5/4.2", "8.0/3.2", "5.0/2.0", "-1.2/-1.2", "-1.2/-1.2"],
+      6: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  brigantine: {
+    name: "Бригантина (смешанные)", turn: "3 румба/мин",
+    speeds: {
+      1: ["3.2/1.3", "4.2/1.6", "3.5/1.4", "2.3/0.9", "1.5/0.6", "-0.4/-0.4"],
+      2: ["4.3/1.6", "5.6/2.2", "4.5/1.8", "3.0/1.2", "2.0/0.8", "-0.5/-0.5"],
+      3: ["6.2/3.0", "9.5/3.8", "7.4/3.0", "5.0/2.0", "3.0/1.2", "-0.8/-0.8"],
+      4: ["8.0/3.6", "12.3/5.0", "9.5/3.8", "5.6/2.2", "3.3/1.3", "-1.1/-1.1"],
+      5: ["9.5/3.8", "11.5/4.6", "8.9/3.5", "6.8/2.7", "3.8/1.5", "-1.0/-1.0"],
+      6: ["4.3/1.5", "5.3/2.0", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.5/-0.4"]
+    }
+  },
+  corvette: {
+    name: "Корвет (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      2: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.1", "-0.5/-0.5", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "-0.7/-0.7", "-0.7/-0.7"],
+      4: ["8.5/3.4", "10.8/4.3", "8.0/3.2", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
+      5: ["10.0/4.0", "12.5/5.0", "9.0/3.6", "6.5/2.6", "-1.1/-1.1", "-1.1/-1.1"],
+      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  dhow: {
+    name: "Доу (латинские)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"],
+      2: ["5.8/2.3", "7.3/2.9", "5.5/2.2", "4.0/1.6", "2.8/1.1", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
+      4: ["7.8/3.1", "10.3/4.1", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
+      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
+    }
+  },
+  flute: {
+    name: "Флейт (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["2.9/1.2", "3.7/1.5", "1.8/0.7", "1.3/0.5", "-0.4/-0.4", "-0.4/-0.4"],
+      2: ["3.7/1.5", "4.5/1.8", "2.9/1.1", "2.0/0.8", "-0.5/-0.5", "-0.5/-0.5"],
+      3: ["5.1/2.0", "7.2/2.9", "5.0/2.0", "2.5/1.0", "-0.8/-0.8", "-0.8/-0.8"],
+      4: ["6.6/2.6", "9.0/3.6", "5.3/2.1", "3.5/1.4", "-1.2/-1.2", "-1.2/-1.2"],
+      5: ["9.0/3.6", "10.0/4.0", "7.5/3.0", "4.8/1.9", "-1.5/-1.5", "-1.5/-1.5"],
+      6: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.2/-0.2", "-0.2/-0.2"]
+    }
+  },
+  frigate: {
+    name: "Фрегат (прямые)", turn: "2 румба/мин",
+    speeds: {
+      1: ["3.8/1.5", "4.8/1.9", "3.4/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
+      2: ["4.6/1.9", "5.8/2.3", "4.4/1.8", "2.8/1.1", "-0.5/-0.5", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "-0.8/-0.7", "-0.8/-0.7"],
+      4: ["8.5/3.4", "10.8/4.3", "8.0/3.2", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
+      5: ["10.2/4.1", "12.6/5.0", "9.1/3.6", "6.5/2.6", "-1.1/-1.1", "-1.1/-1.1"],
+      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
+    }
+  },
+  galley: {
+    name: "Галера (латинские + вёсла)", turn: "4 румба/мин", calmSpeed: 2.0,
+    speeds: {
+      1: ["2.0/2.0", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0"],
+      2: ["2.5/2.0", "3.0/2.0", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0"],
+      3: ["4.0/2.0", "5.0/2.0", "3.8/2.0", "2.5/2.0", "2.0/2.0", "1.8/1.8"],
+      4: ["5.5/2.2", "7.5/3.0", "5.8/2.3", "3.5/2.0", "2.5/2.0", "1.7/1.7"],
+      5: ["8.0/3.2", "10.5/4.2", "8.0/3.2", "5.0/2.0", "2.8/2.0", "1.0/1.0"],
+      6: ["3.0/2.2", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0", "0.5/0.5"]
+    }
+  },
+  junk: {
+    name: "Джонка (джонковые)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.2/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"],
+      2: ["5.8/2.3", "7.3/2.9", "5.4/2.2", "3.8/1.5", "2.8/1.1", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
+      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
+      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
+    }
+  },
+  prao: {
+    name: "Прао (латинские + вёсла)", turn: "4 румба/мин", calmSpeed: 2.0,
+    speeds: {
+      1: ["4.4/2.0", "5.5/2.2", "4.2/2.0", "3.0/2.0", "2.5/2.0", "2.0/2.0"],
+      2: ["6.0/2.4", "7.3/2.9", "5.5/2.2", "4.0/2.0", "3.0/2.0", "2.0/2.0"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/2.0", "3.3/2.0", "1.8/1.8"],
+      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.2/2.1", "3.4/2.0", "1.7/1.7"],
+      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.5/2.0", "1.5/1.5"],
+      6: ["3.5/2.0", "4.5/2.0", "3.5/2.0", "2.3/2.0", "2.0/2.0", "0.5/0.5"]
+    }
+  },
+  schooner: {
+    name: "Шхуна (косые)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.5/1.8", "5.4/2.2", "4.0/1.6", "2.9/1.2", "2.0/0.8", "-0.4/-0.4"],
+      2: ["5.8/2.3", "7.3/2.9", "5.6/2.2", "4.0/1.6", "2.8/1.1", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
+      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
+      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.6/-0.6"]
+    }
+  },
+  sloop: {
+    name: "Шлюп (косые)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.3/0.9", "-0.4/-0.4"],
+      2: ["5.8/2.3", "7.3/2.9", "5.5/2.2", "3.8/1.5", "2.8/1.1", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
+      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.6/1.4", "-0.8/-0.8"],
+      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
+    }
+  },
+  xebec: {
+    name: "Шебека (смешанные)", turn: "3 румба/мин",
+    speeds: {
+      1: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.5/0.6", "-0.4/-0.4"],
+      2: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "2.0/0.8", "-0.5/-0.5"],
+      3: ["6.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.0/1.2", "-0.8/-0.8"],
+      4: ["8.1/3.2", "12.2/4.9", "9.5/3.8", "5.6/2.2", "3.3/1.3", "-1.1/-1.1"],
+      5: ["9.5/3.8", "11.5/4.6", "9.0/3.6", "6.8/2.7", "3.8/1.5", "-1.0/-1.0"],
+      6: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"]
+    }
+  },
+  lugger: {
+    name: "Люггер (люгерные)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.1/1.6", "5.2/2.0", "3.9/1.6", "2.6/1.0", "2.0/0.8", "-0.4/-0.4"],
+      2: ["5.6/2.2", "7.0/2.8", "5.3/2.1", "3.6/1.4", "2.6/1.0", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.6/-0.6"],
+      4: ["7.5/3.0", "9.5/3.8", "7.3/2.9", "4.7/1.9", "3.0/1.2", "-0.8/-0.8"],
+      5: ["8.8/3.5", "11.0/4.4", "8.5/3.4", "6.5/2.6", "3.9/1.6", "-0.9/-0.9"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
+    }
+  },
+  yawl: {
+    name: "Йол (косые)", turn: "4 румба/мин",
+    speeds: {
+      1: ["4.5/1.8", "5.4/2.2", "4.2/1.7", "3.0/1.2", "2.3/0.9", "-0.4/-0.4"],
+      2: ["6.0/2.4", "7.9/3.0", "5.6/2.2", "4.0/1.6", "3.0/1.2", "-0.5/-0.5"],
+      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.6/-0.6"],
+      4: ["7.6/3.0", "9.7/3.9", "7.2/2.9", "4.8/1.9", "3.2/1.3", "-0.7/-0.7"],
+      5: ["9.0/3.6", "11.5/4.6", "8.8/3.5", "6.8/2.7", "4.0/1.6", "-0.8/-0.8"],
+      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
+    }
+  }
+};
+
+let currentWindFrom = 0;
+let currentWindForce = 3; // Ровный ветер
+let selectedShipId = "brigantine";
+let sailMode = 0; // 0 = Полные, 1 = Боевые
+let feetPerCell = 100;
+let gridDpi = 150;
+
+// Возвращает { name, col } по правилам Furry Pirates (col: 0=Фордевинд .. 5=Дрейф)
+function getPointOfSail(diffRhumbs) {
+  if (diffRhumbs >= 14) return { name: "Фордевинд", col: 0 };
+  if (diffRhumbs >= 10) return { name: "Бакштаг", col: 1 };
+  if (diffRhumbs >= 7) return { name: "Галфвинд", col: 2 };
+  if (diffRhumbs >= 5) return { name: "Бейдевинд", col: 3 };
+  if (diffRhumbs === 4) return { name: "Крутой бейдевинд", col: 4 };
+  return { name: "Левентик / Дрейф", col: 5 };
+}
+
+function getRangeBand(feet) {
+  if (feet <= 50) return "В упор";
+  if (feet <= 200) return "Ближняя";
+  if (feet <= 800) return "Средняя";
+  if (feet <= 2000) return "Дальняя";
+  if (feet <= 3000) return "Предельная";
+  return "Запредельная";
+}
+
+function getSpeedText(col) {
+  const ship = SHIPS[selectedShipId];
+  if (!ship || !ship.speeds) return "";
+  if (currentWindForce === 0) {
+    const knots = ship.calmSpeed || 0;
+    return knots > 0 ? `Скорость: ${knots} узл. (${Math.round(knots * 100)} фт/мин)` : "Штиль (0 узл.)";
+  }
+  const pair = ship.speeds[currentWindForce][col].split("/");
+  const knots = parseFloat(pair[sailMode]);
+  const ftMin = Math.round(knots * 100);
+  return knots < 0
+    ? `Дрейф: ${knots} узл. (${ftMin} фт/мин)`
+    : `Скорость: ${knots} узл. (${ftMin} фт/мин)`;
+}
+
+function updateWindUI() {
+  document.getElementById("windSelect").value = String(currentWindFrom);
+  document.getElementById("windForceSelect").value = String(currentWindForce);
+  const deg = (currentWindFrom * 11.25).toFixed(2).replace(/\.00$/, "");
+  document.getElementById("windLabel").textContent = `${RHUMBS[currentWindFrom]} • ${deg}°`;
+  document.getElementById("windForceLabel").textContent = WIND_FORCES[currentWindForce];
+  document.getElementById("windArrow").style.transform = `rotate(${currentWindFrom * 11.25}deg)`;
+}
+
+function initUI() {
+  const windSelect = document.getElementById("windSelect");
+  RHUMBS.forEach((name, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    const deg = (idx * 11.25).toFixed(2).replace(/\.00$/, "");
+    opt.textContent = `${idx}. ${name} — ${deg}°`;
+    windSelect.appendChild(opt);
+  });
+
+  const forceSelect = document.getElementById("windForceSelect");
+  WIND_FORCES.forEach((name, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = name;
+    forceSelect.appendChild(opt);
+  });
+
+  const shipSelect = document.getElementById("shipSelect");
+  Object.entries(SHIPS).forEach(([key, ship]) => {
+    const opt = document.createElement("option");
+    opt.value = key;
+    opt.textContent = ship.name;
+    shipSelect.appendChild(opt);
+  });
+  shipSelect.value = selectedShipId;
+  document.getElementById("turnRateLabel").textContent = SHIPS[selectedShipId].turn;
+
+  windSelect.addEventListener("change", async (e) => {
+    currentWindFrom = Number(e.target.value);
+    updateWindUI();
+    await OBR.room.setMetadata({ [WIND_DIR_KEY]: currentWindFrom });
+  });
+
+  forceSelect.addEventListener("change", async (e) => {
+    currentWindForce = Number(e.target.value);
+    updateWindUI();
+    await OBR.room.setMetadata({ [WIND_FORCE_KEY]: currentWindForce });
+  });
+
+  shipSelect.addEventListener("change", (e) => {
+    selectedShipId = e.target.value;
+    document.getElementById("turnRateLabel").textContent = SHIPS[selectedShipId].turn;
+  });
+
+  document.querySelectorAll('input[name="sailMode"]').forEach((el) => {
+    el.addEventListener("change", (e) => { sailMode = Number(e.target.value); });
+  });
+
+  document.getElementById("feetPerCell").addEventListener("input", (e) => {
+    feetPerCell = Math.max(1, Number(e.target.value) || 100);
+  });
+
+  // Случайный ветер по правилам (d100 на силу, d4+d8 на направление)
+  document.getElementById("randomWindBtn").addEventListener("click", async () => {
+    const d100 = Math.floor(Math.random() * 100) + 1;
+    let force = 3;
+    if (d100 <= 2) force = 0;
+    else if (d100 <= 17) force = 1;
+    else if (d100 <= 32) force = 2;
+    else if (d100 <= 67) force = 3;
+    else if (d100 <= 83) force = 4;
+    else if (d100 <= 98) force = 5;
+    else force = 6;
+
+    const dir = Math.floor(Math.random() * 32);
+    currentWindFrom = dir;
+    currentWindForce = force;
+    updateWindUI();
+    await OBR.room.setMetadata({ [WIND_DIR_KEY]: dir, [WIND_FORCE_KEY]: force });
+  });
+}
+
+async function setupTool() {
+  const iconUrl = new URL("./icon.svg", window.location.href).href;
+
+  await OBR.tool.create({
+    id: `${ID}/tool`,
+    icons: [{ icon: iconUrl, label: "Компас (32 румба)" }],
+    defaultMode: `${ID}/mode`
+  });
+
+  let startPos = null;
+  const lineId = `${ID}/line`;
+  const labelId = `${ID}/label`;
+
+  await OBR.tool.createMode({
+    id: `${ID}/mode`,
+    icons: [{ icon: iconUrl, label: "Измерить курс и дистанцию" }],
+    async onToolDragStart(_, event) {
+      startPos = event.pointerPosition;
+      gridDpi = await OBR.scene.grid.getDpi();
+
+      const line = buildCurve()
+        .id(lineId)
+        .points([startPos, startPos])
+        .strokeColor("#6ea8fe")
+        .strokeWidth(4)
+        .strokeDash([10, 6])
+        .fillOpacity(0)
+        .disableHit(true)
+        .build();
+
+      const label = buildLabel()
+        .id(labelId)
+        .position(startPos)
+        .plainText("Тяните по курсу...")
+        .backgroundColor("#181c28")
+        .backgroundOpacity(0.9)
+        .disableHit(true)
+        .build();
+
+      await OBR.scene.local.addItems([line, label]);
+    },
+
+    async onToolDragMove(_, event) {
+      if (!startPos) return;
+      const endPos = event.pointerPosition;
+      const dx = endPos.x - startPos.x;
+      const dy = endPos.y - startPos.y;
+
+      const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
+      const rhumbIndex = Math.round(deg / 11.25) % 32;
+
+      let diff = Math.abs(rhumbIndex - currentWindFrom);
+      if (diff > 16) diff = 32 - diff;
+
+      const pos = getPointOfSail(diff);
+      const speedLine = getSpeedText(pos.col);
+
+      const pxDist = Math.hypot(dx, dy);
+      const feet = Math.round((pxDist / gridDpi) * feetPerCell);
+      const rangeBand = getRangeBand(feet);
+
+      const lines = [
+        `${RHUMBS[rhumbIndex]} (${deg.toFixed(1)}°)`,
+        `${diff} румб. от ветра • ${pos.name}`
+      ];
+      if (speedLine) lines.push(speedLine);
+      lines.push(`${feet} фт • ${rangeBand}`);
+
+      await OBR.scene.local.updateItems([lineId, labelId], (items) => {
+        for (const item of items) {
+          if (item.id === lineId) {
+            item.points = [startPos, endPos];
+          } else if (item.id === labelId) {
+            item.position = { x: endPos.x, y: endPos.y - 32 };
+            item.text.plainText = lines.join("\n");
+          }
+        }
+      });
+    },
+
+    async onToolDragEnd() {
+      startPos = null;
+      await OBR.scene.local.deleteItems([lineId, labelId]);
+    },
+
+    async onToolDragCancel() {
+      startPos = null;
+      await OBR.scene.local.deleteItems([lineId, labelId]);
+    }
+  });
+}
+
+OBR.onReady(async () => {
+  initUI();
+
+  const meta = await OBR.room.getMetadata();
+  if (typeof meta[WIND_DIR_KEY] === "number") currentWindFrom = meta[WIND_DIR_KEY];
+  if (typeof meta[WIND_FORCE_KEY] === "number") currentWindForce = meta[WIND_FORCE_KEY];
+  updateWindUI();
+
+  OBR.room.onMetadataChange((newMeta) => {
+    if (typeof newMeta[WIND_DIR_KEY] === "number") currentWindFrom = newMeta[WIND_DIR_KEY];
+    if (typeof newMeta[WIND_FORCE_KEY] === "number") currentWindForce = newMeta[WIND_FORCE_KEY];
+    updateWindUI();
+  });
+
+  await setupTool();
+});

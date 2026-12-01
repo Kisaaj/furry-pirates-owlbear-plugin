@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Furry Pirates: Компас</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1e2231;
+      --panel: #2a3044;
+      --accent: #6ea8fe;
+      --text: #eef1f8;
+      --muted: #9aa3b8;
+    }
+    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
+    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 13px; }
+    h3 { margin: 0 0 8px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+    .card { background: var(--panel); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
+    label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; margin-top: 8px; }
+    label:first-child { margin-top: 0; }
+    select, input[type="number"] {
+      width: 100%; padding: 6px 8px; border-radius: 6px;
+      border: 1px solid #3f4865; background: #181c28; color: var(--text); font-size: 12px;
+    }
+    button {
+      background: #36415e; color: var(--text); border: 1px solid #4c5a7e;
+      border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+    }
+    button:hover { background: #465378; }
+    .wind-preview { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+    .compass-dial {
+      width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent);
+      display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+    }
+    .arrow { font-size: 22px; line-height: 1; transition: transform 0.2s ease; }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > div { flex: 1; }
+    .toggle { display: flex; gap: 6px; margin-top: 8px; }
+    .toggle label {
+      flex: 1; margin: 0; text-align: center; padding: 5px; border-radius: 6px;
+      background: #181c28; border: 1px solid #3f4865; cursor: pointer; color: var(--text);
+    }
+    .toggle input { display: none; }
+    .toggle input:checked + span { color: var(--accent); font-weight: 600; }
+    .hint { font-size: 11px; color: var(--muted); line-height: 1.35; margin: 0; }
+  </style>
+</head>
+<body>
+  <h3>
+    <span>Навигация (32 румба)</span>
+    <button id="randomWindBtn" title="Бросить d100 на силу и d4+d8 на направление">🎲 Ветер</button>
+  </h3>
+
+  <div class="card">
+    <label for="windSelect">Ветер дует ОТКУДА (общий для комнаты):</label>
+    <select id="windSelect"></select>
+
+    <label for="windForceSelect">Сила ветра:</label>
+    <select id="windForceSelect"></select>
+
+    <div class="wind-preview">
+      <div class="compass-dial" title="Стрелка показывает, КУДА дует ветер">
+        <div id="windArrow" class="arrow">↓</div>
+      </div>
+      <div>
+        <div id="windLabel" style="font-weight: 600;">С (0°)</div>
+        <div id="windForceLabel" style="font-size: 11px; color: var(--accent);">Ровный ветер</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <label for="shipSelect">Ваш корабль (для расчёта скорости):</label>
+    <select id="shipSelect"></select>
+
+    <div class="toggle">
+      <label><input type="radio" name="sailMode" value="0" checked /><span>Полные паруса</span></label>
+      <label><input type="radio" name="sailMode" value="1" /><span>Боевые паруса</span></label>
+    </div>
+
+    <div class="row" style="margin-top: 8px;">
+      <div>
+        <label for="feetPerCell">Футов в 1 клетке:</label>
+        <input id="feetPerCell" type="number" value="100" min="1" step="10" />
+      </div>
+      <div style="font-size: 11px; color: var(--muted); padding-top: 14px;">
+        Поворот: <b id="turnRateLabel" style="color: var(--text);">—</b>
+      </div>
+    </div>
+  </div>
+
+  <p class="hint">
+    Выберите инструмент <b>«Компас (32 румба)»</b> на левой панели карты и протяните линию от корабля.
+  </p>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>
