@@ -420,53 +420,6 @@ function buildRulerItems(lineId, labelId, startPos, endPos, text, color) {
   return [line, label];
 }
 
-async function clearRemoteRuler(playerId) {
-  if (remoteTimers.has(playerId)) {
-    clearTimeout(remoteTimers.get(playerId));
-    remoteTimers.delete(playerId);
-  }
-  if (remoteRulers.has(playerId)) {
-    remoteRulers.delete(playerId);
-    await OBR.scene.local.deleteItems([`${ID}/line/${playerId}`, `${ID}/label/${playerId}`]);
-  }
-}
-
-function setupBroadcastListener() {
-  OBR.broadcast.onMessage(BROADCAST_CHANNEL, async (event) => {
-    const data = event.data;
-    if (!data || !data.playerId || data.playerId === myPlayerId) return;
-
-    const lineId = `${ID}/line/${data.playerId}`;
-    const labelId = `${ID}/label/${data.playerId}`;
-
-    if (data.type === "end") {
-      await clearRemoteRuler(data.playerId);
-      return;
-    }
-
-    if (data.type === "update") {
-      if (remoteTimers.has(data.playerId)) clearTimeout(remoteTimers.get(data.playerId));
-      remoteTimers.set(data.playerId, setTimeout(() => clearRemoteRuler(data.playerId), 5000));
-
-      if (!remoteRulers.has(data.playerId)) {
-        remoteRulers.add(data.playerId);
-        const items = buildRulerItems(lineId, labelId, data.startPos, data.endPos, data.text, data.color);
-        await OBR.scene.local.addItems(items);
-      } else {
-        await OBR.scene.local.updateItems([lineId, labelId], (items) => {
-          for (const item of items) {
-            if (item.id === lineId) {
-              item.points = [data.startPos, data.endPos];
-            } else if (item.id === labelId) {
-              item.position = { x: data.endPos.x, y: data.endPos.y - 32 };
-              item.text.plainText = data.text;
-            }
-          }
-        });
-      }
-    }
-  });
-}
 
 async function setupContextMenu() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
@@ -513,7 +466,7 @@ async function setupContextMenu() {
             .width(arrowSize)
             .height(arrowSize)
             .position({
-              x: bounds.center.x - arrowSize / 2,
+              x: bounds.center.x,
               y: bounds.min.y - arrowSize * 0.65
             })
             .fillColor("#ff5252")
@@ -557,9 +510,8 @@ async function setupTool() {
   let draggedItemId = null;
   let draggedBowOffset = 0;
   let interaction = null;
-
-  let lastBroadcast = 0;
-  let didBroadcast = false;
+  let isPrivateDrag = false;
+  let lastLocalUpdate = 0;
 
   const lineId = `${ID}/line/local`;
   const labelId = `${ID}/label/local`;
@@ -570,6 +522,7 @@ async function setupTool() {
     async onToolDragStart(_, event) {
       const target = event.target;
       const interactionItems = [];
+      isPrivateDrag = hideRuler;
 
       if (moveTokenEnabled && target && !target.locked && MOVABLE_LAYERS.has(target.layer)) {
         draggedItemId = target.id;
@@ -586,8 +539,7 @@ async function setupTool() {
       }
 
       lastEndPos = null;
-      didBroadcast = !hideRuler;
-      lastBroadcast = 0;
+      lastLocalUpdate = 0;
       gridDpi = await OBR.scene.grid.getDpi();
 
       const [line, label] = buildRulerItems(
@@ -595,17 +547,27 @@ async function setupTool() {
         labelId,
         startPos,
         startPos,
-        "Тяните по курсу...",
+        "",
         myPlayerColor
       );
-      interactionItems.push(line, label);
 
-      // Всё (фишка + линия + подпись) двигается в одном 60 FPS слое без нагрузки на сцену
-      interaction = await OBR.interaction.startItemInteraction(interactionItems);
+      if (isPrivateDrag) {
+        // Скрытая линейка — только локально для текущего игрока
+        await OBR.scene.local.addItems([line, label]);
+      } else {
+        // Общая линейка — синхронизируется автоматически вместе с фишкой
+        interactionItems.push(line, label);
+      }
+
+      if (interactionItems.length > 0) {
+        interaction = await OBR.interaction.startItemInteraction(interactionItems);
+      } else {
+        interaction = null;
+      }
     },
 
     onToolDragMove(_, event) {
-      if (!startPos || !interaction) return;
+      if (!startPos) return;
       const endPos = event.pointerPosition;
       const dx = endPos.x - startPos.x;
       const dy = endPos.y - startPos.y;
@@ -635,31 +597,39 @@ async function setupTool() {
       const text = lines.join("\n");
 
       const nextRot = (deg + draggedBowOffset + 360) % 360;
-      const [update] = interaction;
 
-      update((drafts) => {
-        for (const item of drafts) {
-          if (item.id === lineId) {
-            item.points = [startPos, endPos];
-          } else if (item.id === labelId) {
-            item.position = { x: endPos.x, y: endPos.y - 32 };
-            item.text.plainText = text;
-          } else if (draggedItemId && item.id === draggedItemId && pxDist > 5) {
-            item.position = endPos;
-            item.rotation = nextRot;
+      if (interaction) {
+        const [update] = interaction;
+        update((drafts) => {
+          for (const item of drafts) {
+            if (item.id === lineId) {
+              item.points = [startPos, endPos];
+            } else if (item.id === labelId) {
+              item.position = { x: endPos.x, y: endPos.y - 32 };
+              item.text.plainText = text;
+            } else if (draggedItemId && item.id === draggedItemId && pxDist > 5) {
+              item.position = endPos;
+              item.rotation = nextRot;
+            }
           }
-        }
-      });
+        });
+      }
 
-      const now = Date.now();
-      if (!hideRuler && now - lastBroadcast > 70) {
-        lastBroadcast = now;
-        didBroadcast = true;
-        OBR.broadcast.sendMessage(
-          BROADCAST_CHANNEL,
-          { type: "update", playerId: myPlayerId, startPos, endPos, text, color: myPlayerColor },
-          { destination: "REMOTE" }
-        );
+      if (isPrivateDrag) {
+        const now = Date.now();
+        if (now - lastLocalUpdate > 30) {
+          lastLocalUpdate = now;
+          OBR.scene.local.updateItems([lineId, labelId], (items) => {
+            for (const item of items) {
+              if (item.id === lineId) {
+                item.points = [startPos, endPos];
+              } else if (item.id === labelId) {
+                item.position = { x: endPos.x, y: endPos.y - 32 };
+                item.text.plainText = text;
+              }
+            }
+          });
+        }
       }
     },
 
@@ -670,24 +640,21 @@ async function setupTool() {
       const originPos = startPos;
       const bowOffset = draggedBowOffset;
       const activeInteraction = interaction;
+      const wasPrivate = isPrivateDrag;
 
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
       interaction = null;
+      isPrivateDrag = false;
 
       if (activeInteraction) {
         const [, stop] = activeInteraction;
         stop();
       }
 
-      if (didBroadcast) {
-        didBroadcast = false;
-        OBR.broadcast.sendMessage(
-          BROADCAST_CHANNEL,
-          { type: "end", playerId: myPlayerId },
-          { destination: "REMOTE" }
-        );
+      if (wasPrivate) {
+        await OBR.scene.local.deleteItems([lineId, labelId]);
       }
 
       if (itemIdToMove && targetPos && originPos) {
@@ -703,10 +670,13 @@ async function setupTool() {
       }
     },
 
-    onToolDragCancel() {
+    async onToolDragCancel() {
+      const wasPrivate = isPrivateDrag;
+
       startPos = null;
       lastEndPos = null;
       draggedItemId = null;
+      isPrivateDrag = false;
 
       if (interaction) {
         const [, stop] = interaction;
@@ -714,13 +684,8 @@ async function setupTool() {
         interaction = null;
       }
 
-      if (didBroadcast) {
-        didBroadcast = false;
-        OBR.broadcast.sendMessage(
-          BROADCAST_CHANNEL,
-          { type: "end", playerId: myPlayerId },
-          { destination: "REMOTE" }
-        );
+      if (wasPrivate) {
+        await OBR.scene.local.deleteItems([lineId, labelId]);
       }
     }
   });
@@ -750,7 +715,6 @@ OBR.onReady(async () => {
   syncFromMetadata(await OBR.room.getMetadata());
   OBR.room.onMetadataChange(syncFromMetadata);
 
-  setupBroadcastListener();
   await setupContextMenu();
   await setupTool();
 });
