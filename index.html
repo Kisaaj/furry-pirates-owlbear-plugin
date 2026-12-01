@@ -33,6 +33,11 @@
       width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent);
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
+    select:disabled, input:disabled {
+      opacity: 0.7;
+      cursor: not-allowed;
+    }
+    .hidden { display: none !important; }
     .arrow { font-size: 22px; line-height: 1; transition: transform 0.2s ease; }
     .row { display: flex; gap: 8px; align-items: center; }
     .row > div { flex: 1; }

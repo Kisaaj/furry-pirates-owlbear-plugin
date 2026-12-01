@@ -3,6 +3,7 @@ import OBR, { buildCurve, buildLabel } from "https://esm.sh/@owlbear-rodeo/sdk@2
 const ID = "kisaaj.pirate-compass";
 const WIND_DIR_KEY = `${ID}/windFromIndex`;
 const WIND_FORCE_KEY = `${ID}/windForceIndex`;
+const FEET_PER_CELL_KEY = `${ID}/feetPerCell`;
 
 const RHUMBS = [
   "С (N)", "СкВ (NbE)", "ССВ (NNE)", "СВкС (NEbN)",
@@ -25,8 +26,6 @@ const WIND_FORCES = [
   "Шторм"
 ];
 
-// Скорости: [Полные, Боевые] для курсов [Фордевинд, Бакштаг, Галфвинд, Бейдевинд, Крутой бейдевинд, Дрейф]
-// Индексы ветра 1..6 (0 = Полный штиль)
 const SHIPS = {
   none: { name: "— Только компас —", turn: "—" },
   east_indian: {
@@ -240,14 +239,14 @@ const SHIPS = {
   }
 };
 
+let isGM = false;
 let currentWindFrom = 0;
-let currentWindForce = 3; // Ровный ветер
+let currentWindForce = 3;
 let selectedShipId = "brigantine";
-let sailMode = 0; // 0 = Полные, 1 = Боевые
+let sailMode = 0;
 let feetPerCell = 100;
 let gridDpi = 150;
 
-// Возвращает { name, col } по правилам Furry Pirates (col: 0=Фордевинд .. 5=Дрейф)
 function getPointOfSail(diffRhumbs) {
   if (diffRhumbs >= 14) return { name: "Фордевинд", col: 0 };
   if (diffRhumbs >= 10) return { name: "Бакштаг", col: 1 };
@@ -281,9 +280,18 @@ function getSpeedText(col) {
     : `Скорость: ${knots} узл. (${ftMin} фт/мин)`;
 }
 
-function updateWindUI() {
+function applyRolePermissions() {
+  document.getElementById("windSelect").disabled = !isGM;
+  document.getElementById("windForceSelect").disabled = !isGM;
+  document.getElementById("feetPerCell").disabled = !isGM;
+  document.getElementById("randomWindBtn").classList.toggle("hidden", !isGM);
+}
+
+function updateRoomUI() {
   document.getElementById("windSelect").value = String(currentWindFrom);
   document.getElementById("windForceSelect").value = String(currentWindForce);
+  document.getElementById("feetPerCell").value = String(feetPerCell);
+
   const deg = (currentWindFrom * 11.25).toFixed(2).replace(/\.00$/, "");
   document.getElementById("windLabel").textContent = `${RHUMBS[currentWindFrom]} • ${deg}°`;
   document.getElementById("windForceLabel").textContent = WIND_FORCES[currentWindForce];
@@ -319,15 +327,24 @@ function initUI() {
   document.getElementById("turnRateLabel").textContent = SHIPS[selectedShipId].turn;
 
   windSelect.addEventListener("change", async (e) => {
+    if (!isGM) return;
     currentWindFrom = Number(e.target.value);
-    updateWindUI();
+    updateRoomUI();
     await OBR.room.setMetadata({ [WIND_DIR_KEY]: currentWindFrom });
   });
 
   forceSelect.addEventListener("change", async (e) => {
+    if (!isGM) return;
     currentWindForce = Number(e.target.value);
-    updateWindUI();
+    updateRoomUI();
     await OBR.room.setMetadata({ [WIND_FORCE_KEY]: currentWindForce });
+  });
+
+  document.getElementById("feetPerCell").addEventListener("change", async (e) => {
+    if (!isGM) return;
+    feetPerCell = Math.max(1, Number(e.target.value) || 100);
+    updateRoomUI();
+    await OBR.room.setMetadata({ [FEET_PER_CELL_KEY]: feetPerCell });
   });
 
   shipSelect.addEventListener("change", (e) => {
@@ -339,12 +356,8 @@ function initUI() {
     el.addEventListener("change", (e) => { sailMode = Number(e.target.value); });
   });
 
-  document.getElementById("feetPerCell").addEventListener("input", (e) => {
-    feetPerCell = Math.max(1, Number(e.target.value) || 100);
-  });
-
-  // Случайный ветер по правилам (d100 на силу, d4+d8 на направление)
   document.getElementById("randomWindBtn").addEventListener("click", async () => {
+    if (!isGM) return;
     const d100 = Math.floor(Math.random() * 100) + 1;
     let force = 3;
     if (d100 <= 2) force = 0;
@@ -358,7 +371,7 @@ function initUI() {
     const dir = Math.floor(Math.random() * 32);
     currentWindFrom = dir;
     currentWindForce = force;
-    updateWindUI();
+    updateRoomUI();
     await OBR.room.setMetadata({ [WIND_DIR_KEY]: dir, [WIND_FORCE_KEY]: force });
   });
 }
@@ -455,19 +468,26 @@ async function setupTool() {
   });
 }
 
+function syncFromMetadata(meta) {
+  if (typeof meta[WIND_DIR_KEY] === "number") currentWindFrom = meta[WIND_DIR_KEY];
+  if (typeof meta[WIND_FORCE_KEY] === "number") currentWindForce = meta[WIND_FORCE_KEY];
+  if (typeof meta[FEET_PER_CELL_KEY] === "number") feetPerCell = meta[FEET_PER_CELL_KEY];
+  updateRoomUI();
+}
+
 OBR.onReady(async () => {
   initUI();
 
-  const meta = await OBR.room.getMetadata();
-  if (typeof meta[WIND_DIR_KEY] === "number") currentWindFrom = meta[WIND_DIR_KEY];
-  if (typeof meta[WIND_FORCE_KEY] === "number") currentWindForce = meta[WIND_FORCE_KEY];
-  updateWindUI();
+  isGM = (await OBR.player.getRole()) === "GM";
+  applyRolePermissions();
 
-  OBR.room.onMetadataChange((newMeta) => {
-    if (typeof newMeta[WIND_DIR_KEY] === "number") currentWindFrom = newMeta[WIND_DIR_KEY];
-    if (typeof newMeta[WIND_FORCE_KEY] === "number") currentWindForce = newMeta[WIND_FORCE_KEY];
-    updateWindUI();
+  OBR.player.onChange((player) => {
+    isGM = player.role === "GM";
+    applyRolePermissions();
   });
+
+  syncFromMetadata(await OBR.room.getMetadata());
+  OBR.room.onMetadataChange(syncFromMetadata);
 
   await setupTool();
 });
