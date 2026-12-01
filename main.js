@@ -4,6 +4,7 @@ const ID = "kisaaj.pirate-compass";
 const WIND_DIR_KEY = `${ID}/windFromIndex`;
 const WIND_FORCE_KEY = `${ID}/windForceIndex`;
 const FEET_PER_CELL_KEY = `${ID}/feetPerCell`;
+const BROADCAST_CHANNEL = `${ID}/ruler`;
 
 const RHUMBS = [
   "С (N)", "СкВ (NbE)", "ССВ (NNE)", "СВкС (NEbN)",
@@ -240,12 +241,19 @@ const SHIPS = {
 };
 
 let isGM = false;
+let myPlayerId = "";
+let myPlayerColor = "#6ea8fe";
+let hideRuler = false;
+
 let currentWindFrom = 0;
 let currentWindForce = 3;
 let selectedShipId = "brigantine";
 let sailMode = 0;
 let feetPerCell = 100;
 let gridDpi = 150;
+
+const remoteRulers = new Set();
+const remoteTimers = new Map();
 
 function getPointOfSail(diffRhumbs) {
   if (diffRhumbs >= 14) return { name: "Фордевинд", col: 0 };
@@ -356,6 +364,10 @@ function initUI() {
     el.addEventListener("change", (e) => { sailMode = Number(e.target.value); });
   });
 
+  document.getElementById("hideRuler").addEventListener("change", (e) => {
+    hideRuler = e.target.checked;
+  });
+
   document.getElementById("randomWindBtn").addEventListener("click", async () => {
     if (!isGM) return;
     const d100 = Math.floor(Math.random() * 100) + 1;
@@ -376,6 +388,77 @@ function initUI() {
   });
 }
 
+function buildRulerItems(lineId, labelId, startPos, endPos, text, color) {
+  const line = buildCurve()
+    .id(lineId)
+    .points([startPos, endPos])
+    .strokeColor(color || "#6ea8fe")
+    .strokeWidth(4)
+    .strokeDash([10, 6])
+    .fillOpacity(0)
+    .disableHit(true)
+    .build();
+
+  const label = buildLabel()
+    .id(labelId)
+    .position({ x: endPos.x, y: endPos.y - 32 })
+    .plainText(text)
+    .backgroundColor("#181c28")
+    .backgroundOpacity(0.9)
+    .disableHit(true)
+    .build();
+
+  return [line, label];
+}
+
+async function clearRemoteRuler(playerId) {
+  if (remoteTimers.has(playerId)) {
+    clearTimeout(remoteTimers.get(playerId));
+    remoteTimers.delete(playerId);
+  }
+  if (remoteRulers.has(playerId)) {
+    remoteRulers.delete(playerId);
+    await OBR.scene.local.deleteItems([`${ID}/line/${playerId}`, `${ID}/label/${playerId}`]);
+  }
+}
+
+function setupBroadcastListener() {
+  OBR.broadcast.onMessage(BROADCAST_CHANNEL, async (event) => {
+    const data = event.data;
+    if (!data || !data.playerId || data.playerId === myPlayerId) return;
+
+    const lineId = `${ID}/line/${data.playerId}`;
+    const labelId = `${ID}/label/${data.playerId}`;
+
+    if (data.type === "end") {
+      await clearRemoteRuler(data.playerId);
+      return;
+    }
+
+    if (data.type === "update") {
+      if (remoteTimers.has(data.playerId)) clearTimeout(remoteTimers.get(data.playerId));
+      remoteTimers.set(data.playerId, setTimeout(() => clearRemoteRuler(data.playerId), 5000));
+
+      if (!remoteRulers.has(data.playerId)) {
+        remoteRulers.add(data.playerId);
+        const items = buildRulerItems(lineId, labelId, data.startPos, data.endPos, data.text, data.color);
+        await OBR.scene.local.addItems(items);
+      } else {
+        await OBR.scene.local.updateItems([lineId, labelId], (items) => {
+          for (const item of items) {
+            if (item.id === lineId) {
+              item.points = [data.startPos, data.endPos];
+            } else if (item.id === labelId) {
+              item.position = { x: data.endPos.x, y: data.endPos.y - 32 };
+              item.text.plainText = data.text;
+            }
+          }
+        });
+      }
+    }
+  });
+}
+
 async function setupTool() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
@@ -386,36 +469,22 @@ async function setupTool() {
   });
 
   let startPos = null;
-  const lineId = `${ID}/line`;
-  const labelId = `${ID}/label`;
+  let lastBroadcast = 0;
+  let didBroadcast = false;
+  const lineId = `${ID}/line/local`;
+  const labelId = `${ID}/label/local`;
 
   await OBR.tool.createMode({
     id: `${ID}/mode`,
     icons: [{ icon: iconUrl, label: "Измерить курс и дистанцию" }],
     async onToolDragStart(_, event) {
       startPos = event.pointerPosition;
+      didBroadcast = !hideRuler;
+      lastBroadcast = 0;
       gridDpi = await OBR.scene.grid.getDpi();
 
-      const line = buildCurve()
-        .id(lineId)
-        .points([startPos, startPos])
-        .strokeColor("#6ea8fe")
-        .strokeWidth(4)
-        .strokeDash([10, 6])
-        .fillOpacity(0)
-        .disableHit(true)
-        .build();
-
-      const label = buildLabel()
-        .id(labelId)
-        .position(startPos)
-        .plainText("Тяните по курсу...")
-        .backgroundColor("#181c28")
-        .backgroundOpacity(0.9)
-        .disableHit(true)
-        .build();
-
-      await OBR.scene.local.addItems([line, label]);
+      const items = buildRulerItems(lineId, labelId, startPos, startPos, "Тяните по курсу...", myPlayerColor);
+      await OBR.scene.local.addItems(items);
     },
 
     async onToolDragMove(_, event) {
@@ -443,6 +512,7 @@ async function setupTool() {
       ];
       if (speedLine) lines.push(speedLine);
       lines.push(`${feet} фт • ${rangeBand}`);
+      const text = lines.join("\n");
 
       await OBR.scene.local.updateItems([lineId, labelId], (items) => {
         for (const item of items) {
@@ -450,20 +520,47 @@ async function setupTool() {
             item.points = [startPos, endPos];
           } else if (item.id === labelId) {
             item.position = { x: endPos.x, y: endPos.y - 32 };
-            item.text.plainText = lines.join("\n");
+            item.text.plainText = text;
           }
         }
       });
+
+      const now = Date.now();
+      if (!hideRuler && now - lastBroadcast > 45) {
+        lastBroadcast = now;
+        didBroadcast = true;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "update", playerId: myPlayerId, startPos, endPos, text, color: myPlayerColor },
+          { destination: "REMOTE" }
+        );
+      }
     },
 
     async onToolDragEnd() {
       startPos = null;
       await OBR.scene.local.deleteItems([lineId, labelId]);
+      if (didBroadcast) {
+        didBroadcast = false;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "end", playerId: myPlayerId },
+          { destination: "REMOTE" }
+        );
+      }
     },
 
     async onToolDragCancel() {
       startPos = null;
       await OBR.scene.local.deleteItems([lineId, labelId]);
+      if (didBroadcast) {
+        didBroadcast = false;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "end", playerId: myPlayerId },
+          { destination: "REMOTE" }
+        );
+      }
     }
   });
 }
@@ -478,16 +575,20 @@ function syncFromMetadata(meta) {
 OBR.onReady(async () => {
   initUI();
 
+  myPlayerId = OBR.player.id;
   isGM = (await OBR.player.getRole()) === "GM";
+  myPlayerColor = (await OBR.player.getColor()) || "#6ea8fe";
   applyRolePermissions();
 
   OBR.player.onChange((player) => {
     isGM = player.role === "GM";
+    myPlayerColor = player.color || "#6ea8fe";
     applyRolePermissions();
   });
 
   syncFromMetadata(await OBR.room.getMetadata());
   OBR.room.onMetadataChange(syncFromMetadata);
 
+  setupBroadcastListener();
   await setupTool();
 });
