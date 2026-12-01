@@ -6,7 +6,9 @@ const WIND_FORCE_KEY = `${ID}/windForceIndex`;
 const FEET_PER_CELL_KEY = `${ID}/feetPerCell`;
 const BOW_OFFSET_KEY = `${ID}/bowOffset`;
 const BOW_ARROW_FOR_KEY = `${ID}/bowArrowFor`;
-const BROADCAST_CHANNEL = `${ID}/ruler`;
+const BROADCAST_CHANNEL = `${ID}/ruler-label`;
+const remoteLabels = new Set();
+const remoteTimers = new Map();
 
 const MOVABLE_LAYERS = new Set(["CHARACTER", "MOUNT", "PROP"]);
 
@@ -495,6 +497,60 @@ async function setupContextMenu() {
   });
 }
 
+function buildLabelItem(labelId, endPos, text) {
+  return buildLabel()
+    .id(labelId)
+    .position({ x: endPos.x, y: endPos.y - 32 })
+    .plainText(text)
+    .backgroundColor("#181c28")
+    .backgroundOpacity(0.9)
+    .disableHit(true)
+    .build();
+}
+
+async function clearRemoteLabel(playerId) {
+  if (remoteTimers.has(playerId)) {
+    clearTimeout(remoteTimers.get(playerId));
+    remoteTimers.delete(playerId);
+  }
+  if (remoteLabels.has(playerId)) {
+    remoteLabels.delete(playerId);
+    await OBR.scene.local.deleteItems([`${ID}/label/${playerId}`]);
+  }
+}
+
+function setupBroadcastListener() {
+  OBR.broadcast.onMessage(BROADCAST_CHANNEL, async (event) => {
+    const data = event.data;
+    if (!data || !data.playerId || data.playerId === myPlayerId) return;
+
+    const labelId = `${ID}/label/${data.playerId}`;
+
+    if (data.type === "end") {
+      await clearRemoteLabel(data.playerId);
+      return;
+    }
+
+    if (data.type === "update") {
+      if (remoteTimers.has(data.playerId)) clearTimeout(remoteTimers.get(data.playerId));
+      remoteTimers.set(data.playerId, setTimeout(() => clearRemoteLabel(data.playerId), 5000));
+
+      if (!remoteLabels.has(data.playerId)) {
+        remoteLabels.add(data.playerId);
+        const label = buildLabelItem(labelId, data.endPos, data.text);
+        await OBR.scene.local.addItems([label]);
+      } else {
+        await OBR.scene.local.updateItems([labelId], (items) => {
+          for (const item of items) {
+            item.position = { x: data.endPos.x, y: data.endPos.y - 32 };
+            item.text.plainText = data.text;
+          }
+        });
+      }
+    }
+  });
+}
+
 async function setupTool() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
@@ -512,6 +568,8 @@ async function setupTool() {
   let interaction = null;
   let isPrivateDrag = false;
   let lastLocalUpdate = 0;
+  let lastBroadcast = 0;
+  let didBroadcast = false;
 
   const lineId = `${ID}/line/local`;
   const labelId = `${ID}/label/local`;
@@ -540,23 +598,29 @@ async function setupTool() {
 
       lastEndPos = null;
       lastLocalUpdate = 0;
+      lastBroadcast = 0;
+      didBroadcast = false;
       gridDpi = await OBR.scene.grid.getDpi();
 
-      const [line, label] = buildRulerItems(
-        lineId,
-        labelId,
-        startPos,
-        startPos,
-        "",
-        myPlayerColor
-      );
+      const line = buildCurve()
+        .id(lineId)
+        .points([startPos, startPos])
+        .strokeColor(myPlayerColor || "#6ea8fe")
+        .strokeWidth(4)
+        .strokeDash([10, 6])
+        .fillOpacity(0)
+        .disableHit(true)
+        .build();
+
+      const label = buildLabelItem(labelId, startPos, "");
 
       if (isPrivateDrag) {
-        // Скрытая линейка — только локально для текущего игрока
+        // Скрытый режим: и линия, и подпись только локально
         await OBR.scene.local.addItems([line, label]);
       } else {
-        // Общая линейка — синхронизируется автоматически вместе с фишкой
-        interactionItems.push(line, label);
+        // Общий режим: линия в interaction (60 FPS для всех), подпись локально + broadcast
+        interactionItems.push(line);
+        await OBR.scene.local.addItems([label]);
       }
 
       if (interactionItems.length > 0) {
@@ -598,15 +662,13 @@ async function setupTool() {
 
       const nextRot = (deg + draggedBowOffset + 360) % 360;
 
+      // Плавное движение фишки и общей линии (60 FPS)
       if (interaction) {
         const [update] = interaction;
         update((drafts) => {
           for (const item of drafts) {
             if (item.id === lineId) {
               item.points = [startPos, endPos];
-            } else if (item.id === labelId) {
-              item.position = { x: endPos.x, y: endPos.y - 32 };
-              item.text.plainText = text;
             } else if (draggedItemId && item.id === draggedItemId && pxDist > 5) {
               item.position = endPos;
               item.rotation = nextRot;
@@ -615,21 +677,32 @@ async function setupTool() {
         });
       }
 
-      if (isPrivateDrag) {
-        const now = Date.now();
-        if (now - lastLocalUpdate > 30) {
-          lastLocalUpdate = now;
-          OBR.scene.local.updateItems([lineId, labelId], (items) => {
-            for (const item of items) {
-              if (item.id === lineId) {
-                item.points = [startPos, endPos];
-              } else if (item.id === labelId) {
-                item.position = { x: endPos.x, y: endPos.y - 32 };
-                item.text.plainText = text;
-              }
+      const now = Date.now();
+      // Обновление локальной подписи (и скрытой линии, если включена галочка)
+      if (now - lastLocalUpdate > 35) {
+        lastLocalUpdate = now;
+        const idsToUpdate = isPrivateDrag ? [lineId, labelId] : [labelId];
+        OBR.scene.local.updateItems(idsToUpdate, (items) => {
+          for (const item of items) {
+            if (item.id === lineId) {
+              item.points = [startPos, endPos];
+            } else if (item.id === labelId) {
+              item.position = { x: endPos.x, y: endPos.y - 32 };
+              item.text.plainText = text;
             }
-          });
-        }
+          }
+        });
+      }
+
+      // Отправка текста подписи другим игрокам
+      if (!isPrivateDrag && now - lastBroadcast > 60) {
+        lastBroadcast = now;
+        didBroadcast = true;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "update", playerId: myPlayerId, endPos, text },
+          { destination: "REMOTE" }
+        );
       }
     },
 
@@ -653,8 +726,16 @@ async function setupTool() {
         stop();
       }
 
-      if (wasPrivate) {
-        await OBR.scene.local.deleteItems([lineId, labelId]);
+      const idsToDelete = wasPrivate ? [lineId, labelId] : [labelId];
+      await OBR.scene.local.deleteItems(idsToDelete);
+
+      if (didBroadcast) {
+        didBroadcast = false;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "end", playerId: myPlayerId },
+          { destination: "REMOTE" }
+        );
       }
 
       if (itemIdToMove && targetPos && originPos) {
@@ -684,8 +765,16 @@ async function setupTool() {
         interaction = null;
       }
 
-      if (wasPrivate) {
-        await OBR.scene.local.deleteItems([lineId, labelId]);
+      const idsToDelete = wasPrivate ? [lineId, labelId] : [labelId];
+      await OBR.scene.local.deleteItems(idsToDelete);
+
+      if (didBroadcast) {
+        didBroadcast = false;
+        OBR.broadcast.sendMessage(
+          BROADCAST_CHANNEL,
+          { type: "end", playerId: myPlayerId },
+          { destination: "REMOTE" }
+        );
       }
     }
   });
@@ -715,6 +804,7 @@ OBR.onReady(async () => {
   syncFromMetadata(await OBR.room.getMetadata());
   OBR.room.onMetadataChange(syncFromMetadata);
 
+  setupBroadcastListener();
   await setupContextMenu();
   await setupTool();
 });
