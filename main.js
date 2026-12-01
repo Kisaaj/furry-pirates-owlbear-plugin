@@ -424,36 +424,37 @@ async function setupContextMenu() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
   await OBR.contextMenu.create({
-    id: `${ID}/set-bow`,
+    id: `${ID}/remove-bow`,
     icons: [
       {
         icon: iconUrl,
-        label: "Задать нос (смотрит на Север)",
+        label: "Удалить нос",
         filter: {
           every: [
-            { key: "layer", value: "CHARACTER", coordinator: "||" },
-            { key: "layer", value: "MOUNT", coordinator: "||" },
-            { key: "layer", value: "PROP" }
+            { key: ["metadata", BOW_OFFSET_KEY], value: undefined, operator: "!=" }
           ]
         }
       }
     ],
     async onClick(context) {
-      try {
-        const targetIds = new Set(context.items.map((i) => i.id));
+      const targetIds = new Set(context.items.map((i) => i.id));
 
-        const existingArrows = await OBR.scene.items.getItems(
-          (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
-        );
-        if (existingArrows.length > 0) {
-          await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
+      const existingArrows = await OBR.scene.items.getItems(
+        (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
+      );
+      if (existingArrows.length > 0) {
+        await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
+      }
+
+      await OBR.scene.items.updateItems(context.items, (items) => {
+        for (const item of items) {
+          delete item.metadata[BOW_OFFSET_KEY];
         }
+      });
 
-        await OBR.scene.items.updateItems(context.items, (items) => {
-          for (const item of items) {
-            item.metadata[BOW_OFFSET_KEY] = item.rotation || 0;
-          }
-        });
+      await OBR.notification.show("Нос корабля удалён", "INFO");
+    }
+  });
 
         const newArrows = [];
         for (const item of context.items) {
@@ -574,7 +575,15 @@ async function setupTool() {
 
   await OBR.tool.createMode({
     id: `${ID}/mode`,
-    icons: [{ icon: iconUrl, label: "Измерить курс и переместить" }],
+    icons: [
+      {
+        icon: iconUrl,
+        label: "Измерить курс и переместить",
+        filter: {
+          activeTools: [`${ID}/tool`, "rodeo.owlbear.tool/measure"]
+        }
+      }
+    ],
     async onToolDragStart(_, event) {
       const target = event.target;
       const interactionItems = [];
