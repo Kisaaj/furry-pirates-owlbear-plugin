@@ -424,37 +424,36 @@ async function setupContextMenu() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
   await OBR.contextMenu.create({
-    id: `${ID}/remove-bow`,
+    id: `${ID}/set-bow`,
     icons: [
       {
         icon: iconUrl,
-        label: "Удалить нос",
+        label: "Задать нос (смотрит на Север)",
         filter: {
           every: [
-            { key: ["metadata", BOW_OFFSET_KEY], value: undefined, operator: "!=" }
+            { key: "layer", value: "CHARACTER", coordinator: "||" },
+            { key: "layer", value: "MOUNT", coordinator: "||" },
+            { key: "layer", value: "PROP" }
           ]
         }
       }
     ],
     async onClick(context) {
-      const targetIds = new Set(context.items.map((i) => i.id));
+      try {
+        const targetIds = new Set(context.items.map((i) => i.id));
 
-      const existingArrows = await OBR.scene.items.getItems(
-        (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
-      );
-      if (existingArrows.length > 0) {
-        await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
-      }
-
-      await OBR.scene.items.updateItems(context.items, (items) => {
-        for (const item of items) {
-          delete item.metadata[BOW_OFFSET_KEY];
+        const existingArrows = await OBR.scene.items.getItems(
+          (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
+        );
+        if (existingArrows.length > 0) {
+          await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
         }
-      });
 
-      await OBR.notification.show("Нос корабля удалён", "INFO");
-    }
-  });
+        await OBR.scene.items.updateItems(context.items, (items) => {
+          for (const item of items) {
+            item.metadata[BOW_OFFSET_KEY] = item.rotation || 0;
+          }
+        });
 
         const newArrows = [];
         for (const item of context.items) {
@@ -491,6 +490,39 @@ async function setupContextMenu() {
       } catch (err) {
         await OBR.notification.show(`Ошибка: ${err.message}`, "ERROR");
       }
+    }
+  });
+
+  await OBR.contextMenu.create({
+    id: `${ID}/remove-bow`,
+    icons: [
+      {
+        icon: iconUrl,
+        label: "Удалить нос",
+        filter: {
+          every: [
+            { key: ["metadata", BOW_OFFSET_KEY], value: undefined, operator: "!=" }
+          ]
+        }
+      }
+    ],
+    async onClick(context) {
+      const targetIds = new Set(context.items.map((i) => i.id));
+
+      const existingArrows = await OBR.scene.items.getItems(
+        (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
+      );
+      if (existingArrows.length > 0) {
+        await OBR.scene.items.deleteItems(existingArrows.map((a) => a.id));
+      }
+
+      await OBR.scene.items.updateItems(context.items, (items) => {
+        for (const item of items) {
+          delete item.metadata[BOW_OFFSET_KEY];
+        }
+      });
+
+      await OBR.notification.show("Нос корабля удалён", "INFO");
     }
   });
 }
