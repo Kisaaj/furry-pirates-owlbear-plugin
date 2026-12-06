@@ -319,7 +319,10 @@
     </div>
 
     <p class="hint">
-      Инструмент <b>«Компас (32 румба)»</b> на панели инструментов. Зажмите <b>Shift</b>, чтобы повернуть корабль на месте.
+      Инструмент <b>«Компас (32 румба)»</b>:<br>
+      • <b>Shift</b> — поворот на месте<br>
+      • <b>Ctrl + ЛКМ</b> — только линейка (без захвата фишки)<br>
+      • <b>Левый Alt + наведение</b> — зоны дистанций пушек
     </p>
   </div>
 
@@ -367,6 +370,10 @@
           <div class="grow">
             <select id="bindShipType"></select>
           </div>
+          <label id="bindHiddenRow" class="check-row hidden">
+          <input type="checkbox" id="bindShipHidden" checked />
+          <span>Скрыть статблок от игроков</span>
+        </label>
         </div>
         <div class="row">
           <div class="grow">
@@ -402,6 +409,6 @@
     </div>
   </div>
 
-  <script type="module" src="./main.js?v=12"></script>
+  <script type="module" src="./main.js?v=16"></script>
 </body>
 </html>

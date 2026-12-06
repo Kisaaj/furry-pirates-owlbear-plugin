@@ -27,15 +27,19 @@ let feetPerCell = 100;
 let gridDpi = 150;
 
 let selectedTokenIds = [];
-let sceneShips = []; // Array of OBR items with SHIP_DATA_KEY
+let sceneShips = [];
 let openShipItemId = null;
 
 let combatState = {
   active: false,
   round: 1,
-  entries: [], // { itemId, initiative, rhumbsUsed, feetUsed }
-  history: []  // { itemId, prevPos, prevRot, prevRhumbsUsed, prevFeetUsed }
+  entries: []
 };
+
+// Локальная история ходов текущего игрока (сбрасывается при смене раунда или окончании боя)
+let myCombatHistory = [];
+let lastCombatActive = false;
+let lastCombatRound = 1;
 
 const remoteLabels = new Set();
 const remoteTimers = new Map();
@@ -46,6 +50,11 @@ function esc(str) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function canSeeShip(shipData) {
+  if (!shipData) return false;
+  return isGM || !shipData.hidden;
 }
 
 function getPointOfSail(diffRhumbs) {
@@ -66,11 +75,49 @@ function getRangeBand(feet) {
   return "Запредельная";
 }
 
-function createShipData(typeId, customName) {
+function getItemHeadingDeg(item) {
+  if (!item) return 0;
+  const bowOffset =
+    typeof item.metadata?.[BOW_OFFSET_KEY] === "number"
+      ? item.metadata[BOW_OFFSET_KEY]
+      : 0;
+  return (((item.rotation || 0) - bowOffset) % 360 + 360) % 360;
+}
+
+function getRoundCourseSnapshot(item) {
+  const headingDeg = getItemHeadingDeg(item);
+  const rhumbIndex = Math.round(headingDeg / 11.25) % 32;
+  let windDiff = Math.abs(rhumbIndex - currentWindFrom);
+  if (windDiff > 16) windDiff = 32 - windDiff;
+  const pos = getPointOfSail(windDiff);
+  return {
+    startPosCol: pos.col,
+    startPosName: pos.name,
+    startWindFrom: currentWindFrom,
+    startWindForce: currentWindForce
+  };
+}
+
+function buildCombatEntry(item, initiative) {
+  const snap = getRoundCourseSnapshot(item);
+  return {
+    itemId: item.id,
+    initiative,
+    rhumbsUsed: 0,
+    feetUsed: 0,
+    startPosCol: snap.startPosCol,
+    startPosName: snap.startPosName,
+    startWindFrom: snap.startWindFrom,
+    startWindForce: snap.startWindForce
+  };
+}
+
+function createShipData(typeId, customName, hidden = false) {
   const tpl = SHIPS[typeId];
   return {
     typeId,
     name: (customName && customName.trim()) || tpl.shortName || tpl.name,
+    hidden: Boolean(hidden),
     size: tpl.size,
     draft: tpl.draft,
     minCrew: tpl.minCrew,
@@ -89,12 +136,11 @@ function createShipData(typeId, customName) {
     maxMasts: tpl.masts,
     curMasts: tpl.masts,
     rudderDamaged: false,
-    sailMode: 0, // 0 = Полные, 1 = Боевые
+    sailMode: 0,
     notes: tpl.notes || ""
   };
 }
 
-// Расчёт реальных характеристик корабля с учётом ВСЕХ повреждений (работает и в бою, и вне боя)
 function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThisRound = 0) {
   const tpl = SHIPS[ship.typeId];
   if (!tpl || !tpl.speeds) {
@@ -108,7 +154,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
   const hullRatio = ship.maxHull > 0 ? Math.max(0, Math.min(1, ship.curHull / ship.maxHull)) : 0;
   const sailRatio = ship.maxSails > 0 ? Math.max(0, Math.min(1, ship.curSails / ship.maxSails)) : 0;
 
-  // Экипаж и помпы
   const hullLeaking = ship.curHull > 0 && (ship.reefDamage ? hullRatio < 1 : hullRatio < 0.5);
   const pumpsWorking = Boolean(ship.pumpsActive && ship.curCrew >= ship.pumpReq);
   if (ship.pumpsActive && ship.curCrew < ship.pumpReq) {
@@ -119,7 +164,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
   const outOfControl = deckCrew < ship.minCrew * 0.25;
   const gunCrew = Math.max(0, deckCrew - ship.minCrew);
 
-  // Скорость поворота
   let turn = ship.baseTurnRate;
   if (sailRatio < 1) {
     turn = Math.max(1, Math.round(turn * sailRatio));
@@ -142,7 +186,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
     }
   }
 
-  // Базовая скорость по таблице
   let baseKnots = 0;
   let driftKnots = 0;
   if (windForce === 0) {
@@ -166,7 +209,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
     knots = baseKnots;
     isDrifting = baseKnots < 0;
   } else {
-    // Повреждение парусов
     let sailMult = sailRatio;
     if (ship.curSails <= 0) {
       sailMult = 0;
@@ -175,7 +217,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
       warnings.push(`Паруса повреждены (${Math.round(sailRatio * 100)}%)`);
     }
 
-    // Повреждение корпуса (если помпы не откачивают воду)
     let hullMult = 1;
     if (hullLeaking && !pumpsWorking) {
       if (ship.reefDamage) {
@@ -195,7 +236,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
       isDrifting = true;
     } else {
       knots = baseKnots * sailMult * hullMult;
-      // Округляем вверх до 0.1 узла (по правилам стр. 66)
       knots = Math.ceil(knots * 10 - 1e-9) / 10;
       if (tpl.calmSpeed && knots < driftKnots) {
         knots = driftKnots;
@@ -203,7 +243,6 @@ function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThi
     }
   }
 
-  // Штраф за поворот в боевом раунде: −0.3 узла (−30 фт) за каждый румб
   let turnPenaltyFt = 0;
   if (turnedRhumbsThisRound > 0 && knots > 0 && !isDrifting) {
     turnPenaltyFt = Math.round(turnedRhumbsThisRound * 30);
@@ -252,6 +291,7 @@ function applyRolePermissions() {
   document.getElementById("windForceSelect").disabled = !isGM;
   document.getElementById("feetPerCell").disabled = !isGM;
   document.getElementById("randomWindBtn").classList.toggle("hidden", !isGM);
+  document.getElementById("bindHiddenRow").classList.toggle("hidden", !isGM);
 }
 
 function updateRoomUI() {
@@ -288,7 +328,7 @@ function updateSelectionUI() {
 
   if (selectedTokenIds.length === 1) {
     const existing = sceneShips.find((i) => i.id === selectedTokenIds[0]);
-    if (existing) {
+    if (existing && canSeeShip(existing.metadata[SHIP_DATA_KEY])) {
       statusEl.innerHTML = `Выбрана фишка: <b>${esc(existing.metadata[SHIP_DATA_KEY].name)}</b> (перепривязка заменит статблок).`;
     } else {
       statusEl.innerHTML = `Выбрана 1 фишка — можно привязать корабль.`;
@@ -308,28 +348,39 @@ function renderBoundShipsList() {
   const badge = document.getElementById("shipCountBadge");
   if (!container || !badge) return;
 
-  badge.textContent = String(sceneShips.length);
+  const visibleShips = sceneShips.filter((i) => canSeeShip(i.metadata[SHIP_DATA_KEY]));
+  badge.textContent = String(visibleShips.length);
 
-  if (sceneShips.length === 0) {
-    container.innerHTML = `<p class="hint">Пока нет привязанных кораблей. Выберите фишку на карте и нажмите «Привязать».</p>`;
+  if (visibleShips.length === 0) {
+    container.innerHTML = `<p class="hint">Пока нет доступных кораблей на сцене.</p>`;
     return;
   }
 
   const inCombatSet = new Set(combatState.entries.map((e) => e.itemId));
 
-  container.innerHTML = sceneShips.map((item) => {
+  container.innerHTML = visibleShips.map((item) => {
     const s = item.metadata[SHIP_DATA_KEY];
-    const perf = computeShipPerformance(s, currentWindForce, 1, 0);
+    const snap = getRoundCourseSnapshot(item);
+    const perf = computeShipPerformance(s, currentWindForce, snap.startPosCol, 0);
     const inCombat = inCombatSet.has(item.id);
     const addBtn = combatState.active && !inCombat
       ? `<button class="small primary add-combat-btn" data-id="${esc(item.id)}">+ В бой</button>`
       : (inCombat ? `<span class="badge">В бою</span>` : "");
 
+    const hiddenBadge = isGM && s.hidden
+      ? `<span class="badge warn" title="Статблок скрыт от игроков">Скрыт</span>`
+      : "";
+
+    const hideBtn = isGM
+      ? `<button class="small toggle-hide-btn" data-id="${esc(item.id)}" title="${s.hidden ? "Раскрыть статблок игрокам" : "Скрыть статблок от игроков"}">${s.hidden ? "🙈" : "👁"}</button>`
+      : "";
+
     return `
-      <div class="ship-item" data-open-id="${esc(item.id)}">
+      <div class="ship-item" data-open-id="${esc(item.id)}" style="${s.hidden ? "border-style: dashed; opacity: 0.88;" : ""}">
         <div class="ship-item-top">
-          <div class="ship-name">${esc(s.name)}</div>
+          <div class="ship-name">${esc(s.name)} ${hiddenBadge}</div>
           <div class="row" style="gap: 4px;">
+            ${hideBtn}
             ${addBtn}
             <button class="small open-card-btn" data-id="${esc(item.id)}">Карточка</button>
           </div>
@@ -346,8 +397,19 @@ function renderBoundShipsList() {
 
   container.querySelectorAll(".ship-item").forEach((el) => {
     el.addEventListener("click", (e) => {
-      if (e.target.closest(".add-combat-btn")) return;
+      if (e.target.closest(".add-combat-btn") || e.target.closest(".toggle-hide-btn")) return;
       openShipCard(el.dataset.openId);
+    });
+  });
+
+  container.querySelectorAll(".toggle-hide-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!isGM) return;
+      const id = btn.dataset.id;
+      await updateShipMetadata(id, (ship) => {
+        ship.hidden = !ship.hidden;
+      });
     });
   });
 
@@ -356,8 +418,11 @@ function renderBoundShipsList() {
       e.stopPropagation();
       const id = btn.dataset.id;
       if (!combatState.entries.some((x) => x.itemId === id)) {
+        const [freshItem] = await OBR.scene.items.getItems([id]);
+        const targetItem = freshItem || sceneShips.find((i) => i.id === id);
+        if (!targetItem) return;
         const init = Math.floor(Math.random() * 20) + 1;
-        combatState.entries.push({ itemId: id, initiative: init, rhumbsUsed: 0, feetUsed: 0 });
+        combatState.entries.push(buildCombatEntry(targetItem, init));
         combatState.entries.sort((a, b) => b.initiative - a.initiative);
         await saveCombatState();
       }
@@ -380,41 +445,76 @@ function renderCombatTracker() {
   if (!combatState.active) return;
 
   roundEl.textContent = String(combatState.round || 1);
-  undoBtn.disabled = !combatState.history || combatState.history.length === 0;
+  undoBtn.disabled = myCombatHistory.length === 0;
 
-  const shipMap = new Map(sceneShips.map((i) => [i.id, i.metadata[SHIP_DATA_KEY]]));
+  const shipItemMap = new Map(sceneShips.map((i) => [i.id, i]));
 
-  if (combatState.entries.length === 0) {
+  const visibleEntries = combatState.entries.filter((entry) => {
+    if (isGM) return true;
+    const item = shipItemMap.get(entry.itemId);
+    if (item && item.visible === false) return false;
+    return true;
+  });
+
+  if (visibleEntries.length === 0) {
     listEl.innerHTML = `<p class="hint">Добавьте корабли кнопкой «+ В бой» из списка ниже.</p>`;
     return;
   }
 
-  listEl.innerHTML = combatState.entries.map((entry) => {
-    const s = shipMap.get(entry.itemId);
+  listEl.innerHTML = visibleEntries.map((entry) => {
+    const item = shipItemMap.get(entry.itemId);
+    const s = item?.metadata?.[SHIP_DATA_KEY];
     if (!s) {
       return `
         <div class="init-row">
           <div class="grow hint">Фишка удалена со сцены</div>
-          <button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}">×</button>
+          ${isGM ? `<button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}">×</button>` : ""}
         </div>
       `;
     }
-    const perf = computeShipPerformance(s, currentWindForce, 1, 0);
-    const fullSailWarn = s.sailMode === 0 ? `<span class="badge warn" title="Штраф −20 к атакам">Полн. −20</span>` : "";
-    const oocWarn = perf.outOfControl ? `<span class="badge danger">Нет упр.</span>` : "";
+
+    const visibleStats = canSeeShip(s);
+    let perf = null;
+    let roundPosName = "";
+    let maxFeet = 0;
+
+    if (visibleStats) {
+      const fallbackSnap = getRoundCourseSnapshot(item);
+      const roundPosCol = typeof entry.startPosCol === "number" ? entry.startPosCol : fallbackSnap.startPosCol;
+      roundPosName = entry.startPosName || fallbackSnap.startPosName;
+      const roundWindForce = typeof entry.startWindForce === "number" ? entry.startWindForce : currentWindForce;
+      perf = computeShipPerformance(s, roundWindForce, roundPosCol, entry.rhumbsUsed || 0);
+      maxFeet = perf.feetPerMin < 0 ? Math.abs(perf.feetPerMin) : Math.max(0, perf.feetPerMin);
+    }
+
+    const fullSailWarn = visibleStats && s.sailMode === 0
+      ? `<span class="badge warn" title="Штраф −20 к атакам">Полн. −20</span>`
+      : "";
+    const oocWarn = visibleStats && perf.outOfControl
+      ? `<span class="badge danger">Нет упр.</span>`
+      : "";
+    const hiddenBadge = isGM && s.hidden
+      ? `<span class="badge warn" title="Статблок скрыт от игроков">Скрыт</span>`
+      : "";
+
+    const speedTag = perf
+      ? (perf.isDrifting ? `дрейф ${Math.abs(perf.knots)} узл.` : `${perf.knots} узл.`)
+      : "";
+
+    const subText = visibleStats
+      ? `Курс раунда: <b>${esc(roundPosName)}</b> (${speedTag})<br>Поворот: <b>${entry.rhumbsUsed || 0}/${perf.effectiveTurnRate}</b> румб. • Ход: <b>${entry.feetUsed || 0}/${maxFeet}</b> фт`
+      : `Статблок скрыт`;
 
     return `
       <div class="init-row">
-        <input class="init-input" type="number" value="${entry.initiative}" data-id="${esc(entry.itemId)}" title="Инициатива (d20)" />
-        <button class="small roll-one-btn" data-id="${esc(entry.itemId)}" title="Бросить d20">🎲</button>
-        <div class="grow" style="cursor: pointer;" data-open-id="${esc(entry.itemId)}">
-          <div class="ship-name" style="font-size: 12px;">${esc(s.name)} ${fullSailWarn} ${oocWarn}</div>
-          <div class="hint">
-            Поворот: <b>${entry.rhumbsUsed || 0}/${perf.effectiveTurnRate}</b> румб. •
-            Ход: <b>${entry.feetUsed || 0}</b> фт
-          </div>
+        <input class="init-input" type="number" value="${entry.initiative}" data-id="${esc(entry.itemId)}" title="Инициатива (d20)" ${!visibleStats ? "disabled" : ""} />
+        ${visibleStats ? `<button class="small roll-one-btn" data-id="${esc(entry.itemId)}" title="Бросить d20">🎲</button>` : ""}
+        <div class="grow" ${visibleStats ? `style="cursor: pointer;" data-open-id="${esc(entry.itemId)}"` : ""}>
+          <div class="ship-name" style="font-size: 12px;">${esc(s.name)} ${hiddenBadge} ${fullSailWarn} ${oocWarn}</div>
+          <div class="hint">${subText}</div>
         </div>
-        <button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}" title="Убрать из боя">×</button>
+        ${isGM ? `<button class="small toggle-hide-btn" data-id="${esc(entry.itemId)}" title="${s.hidden ? "Раскрыть статблок игрокам" : "Скрыть статблок от игроков"}">${s.hidden ? "🙈" : "👁"}</button>` : ""}
+        ${visibleStats ? `<button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}" title="Убрать из боя">×</button>` : ""}
       </div>
     `;
   }).join("");
@@ -443,6 +543,17 @@ function renderCombatTracker() {
     });
   });
 
+  listEl.querySelectorAll(".toggle-hide-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (!isGM) return;
+      const id = btn.dataset.id;
+      await updateShipMetadata(id, (ship) => {
+        ship.hidden = !ship.hidden;
+      });
+    });
+  });
+
   listEl.querySelectorAll("[data-open-id]").forEach((el) => {
     el.addEventListener("click", () => openShipCard(el.dataset.openId));
   });
@@ -463,6 +574,8 @@ function getBarColor(pct) {
 }
 
 function openShipCard(itemId) {
+  const item = sceneShips.find((i) => i.id === itemId);
+  if (!item || !canSeeShip(item.metadata?.[SHIP_DATA_KEY])) return;
   openShipItemId = itemId;
   document.getElementById("combatMainView").classList.add("hidden");
   document.getElementById("shipCardView").classList.remove("hidden");
@@ -491,7 +604,7 @@ function applyCalcExpression(current, maxLimit, rawText, mode) {
   } else if (mode === "enter") {
     if (str.startsWith("+")) next = current + Math.abs(num);
     else if (str.startsWith("-")) next = current - Math.abs(num);
-    else next = current - Math.abs(num); // По Enter простое число списывается как урон
+    else next = current - Math.abs(num);
   }
 
   return Math.max(0, maxLimit != null ? Math.min(maxLimit, next) : next);
@@ -500,14 +613,15 @@ function applyCalcExpression(current, maxLimit, rawText, mode) {
 function renderShipCard() {
   if (!openShipItemId) return;
   const item = sceneShips.find((i) => i.id === openShipItemId);
-  if (!item) {
+  if (!item || !canSeeShip(item.metadata?.[SHIP_DATA_KEY])) {
     closeShipCard();
     return;
   }
 
   const s = item.metadata[SHIP_DATA_KEY];
   const tpl = SHIPS[s.typeId] || {};
-  const perf = computeShipPerformance(s, currentWindForce, 1, 0);
+  const snap = getRoundCourseSnapshot(item);
+  const perf = computeShipPerformance(s, currentWindForce, snap.startPosCol, 0);
 
   const hullPct = s.maxHull > 0 ? Math.round((s.curHull / s.maxHull) * 100) : 0;
   const sailPct = s.maxSails > 0 ? Math.round((s.curSails / s.maxSails) * 100) : 0;
@@ -515,6 +629,15 @@ function renderShipCard() {
 
   const warningsHtml = perf.warnings.length > 0
     ? `<div class="${s.curHull <= 0 || perf.outOfControl ? "danger-box" : "warn-box"}">${perf.warnings.map((w) => `• ${esc(w)}`).join("<br>")}</div>`
+    : "";
+
+  const gmHideRowHtml = isGM
+    ? `
+      <label class="check-row" style="margin-top: 8px;">
+        <input type="checkbox" id="cardHidden" ${s.hidden ? "checked" : ""} />
+        <span>🙈 Скрыть статблок от игроков</span>
+      </label>
+    `
     : "";
 
   const body = document.getElementById("shipCardBody");
@@ -527,11 +650,11 @@ function renderShipCard() {
         <label><input type="radio" name="cardSailMode" value="0" ${s.sailMode === 0 ? "checked" : ""} /><span>Полные паруса</span></label>
         <label><input type="radio" name="cardSailMode" value="1" ${s.sailMode === 1 ? "checked" : ""} /><span>Боевые паруса</span></label>
       </div>
+      ${gmHideRowHtml}
     </div>
 
     ${warningsHtml}
 
-    <!-- Калькуляторы Корпус / Паруса / Экипаж -->
     <div class="stat-block">
       <div class="stat-header">
         <b>🛡 Очки корпуса</b>
@@ -596,7 +719,6 @@ function renderShipCard() {
       </div>
     </div>
 
-    <!-- Паспортные данные корабля -->
     <div class="card">
       <div class="spec-grid">
         <div class="spec-cell"><span class="k">Размер</span><span class="v">${esc(s.size)}</span></div>
@@ -619,7 +741,6 @@ function renderShipCard() {
     </div>
   `;
 
-  // Обработчики карточки
   document.getElementById("cardShipName").addEventListener("change", async (e) => {
     const val = e.target.value.trim() || tpl.shortName;
     await updateShipMetadata(item.id, (ship) => { ship.name = val; });
@@ -631,6 +752,14 @@ function renderShipCard() {
       await updateShipMetadata(item.id, (ship) => { ship.sailMode = mode; });
     });
   });
+
+  const cardHiddenEl = document.getElementById("cardHidden");
+  if (cardHiddenEl) {
+    cardHiddenEl.addEventListener("change", async (e) => {
+      if (!isGM) return;
+      await updateShipMetadata(item.id, (ship) => { ship.hidden = e.target.checked; });
+    });
+  }
 
   document.getElementById("cardPumps").addEventListener("change", async (e) => {
     await updateShipMetadata(item.id, (ship) => { ship.pumpsActive = e.target.checked; });
@@ -645,7 +774,6 @@ function renderShipCard() {
     await updateShipMetadata(item.id, (ship) => { ship.notes = e.target.value; });
   });
 
-  // Мачты (по правилам стр. 66: потеря мачты снимает все, 1/2 или 1/3 текущих Очков парусов)
   document.getElementById("hitMastBtn").addEventListener("click", async () => {
     await updateShipMetadata(item.id, (ship) => {
       if (ship.curMasts <= 0) return;
@@ -666,7 +794,6 @@ function renderShipCard() {
     });
   });
 
-  // Калькуляторы
   const fieldMap = {
     hull: { inputId: "calcHull", curKey: "curHull", maxKey: "maxHull" },
     sails: { inputId: "calcSails", curKey: "curSails", maxKey: "maxSails" },
@@ -700,13 +827,14 @@ function renderShipCard() {
 }
 
 async function undoLastCombatMove() {
-  if (!combatState.active || !combatState.history || combatState.history.length === 0) return;
-  const last = combatState.history.pop();
+  if (!combatState.active || myCombatHistory.length === 0) return;
+  const last = myCombatHistory.pop();
+  renderCombatTracker();
 
   const entry = combatState.entries.find((e) => e.itemId === last.itemId);
   if (entry) {
-    entry.rhumbsUsed = last.prevRhumbsUsed;
-    entry.feetUsed = last.prevFeetUsed;
+    entry.rhumbsUsed = Math.max(0, (entry.rhumbsUsed || 0) - (last.turnSpent || 0));
+    entry.feetUsed = Math.max(0, (entry.feetUsed || 0) - (last.feetSpent || 0));
   }
 
   await OBR.scene.items.updateItems([last.itemId], (items) => {
@@ -717,11 +845,10 @@ async function undoLastCombatMove() {
   });
 
   await saveCombatState();
-  await OBR.notification.show("Последний ход отменён", "INFO");
+  await OBR.notification.show("Ваш последний ход отменён", "INFO");
 }
 
 function initUI() {
-  // Вкладки
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
@@ -731,7 +858,6 @@ function initUI() {
     });
   });
 
-  // Списки ветра
   const windSelect = document.getElementById("windSelect");
   RHUMBS.forEach((name, idx) => {
     const opt = document.createElement("option");
@@ -749,7 +875,6 @@ function initUI() {
     forceSelect.appendChild(opt);
   });
 
-  // Списки кораблей (Навигация + Привязка)
   const shipSelect = document.getElementById("shipSelect");
   const bindShipType = document.getElementById("bindShipType");
   Object.entries(SHIPS).forEach(([key, ship]) => {
@@ -769,7 +894,6 @@ function initUI() {
   bindShipType.value = "brigantine";
   document.getElementById("turnRateLabel").textContent = SHIPS[selectedShipId].turn;
 
-  // События вкладки Навигация
   windSelect.addEventListener("change", async (e) => {
     if (!isGM) return;
     currentWindFrom = Number(e.target.value);
@@ -827,13 +951,20 @@ function initUI() {
     await OBR.room.setMetadata({ [WIND_DIR_KEY]: dir, [WIND_FORCE_KEY]: force });
   });
 
-  // События вкладки Бой
   document.getElementById("bindShipBtn").addEventListener("click", async () => {
     if (selectedTokenIds.length !== 1) return;
     const targetId = selectedTokenIds[0];
+
+    const existing = sceneShips.find((i) => i.id === targetId);
+    if (!isGM && existing?.metadata?.[SHIP_DATA_KEY]?.hidden) {
+      await OBR.notification.show("Нельзя изменить статблок этой фишки", "WARNING");
+      return;
+    }
+
     const typeId = bindShipType.value;
     const nameInput = document.getElementById("bindShipName");
-    const shipData = createShipData(typeId, nameInput.value);
+    const hideChecked = isGM && document.getElementById("bindShipHidden").checked;
+    const shipData = createShipData(typeId, nameInput.value, hideChecked);
 
     await OBR.scene.items.updateItems([targetId], (items) => {
       for (const item of items) {
@@ -842,7 +973,8 @@ function initUI() {
     });
 
     nameInput.value = "";
-    await OBR.notification.show(`Привязан корабль: ${shipData.name}`, "SUCCESS");
+    const statusNote = hideChecked ? " (скрыт от игроков)" : "";
+    await OBR.notification.show(`Привязан корабль: ${shipData.name}${statusNote}`, "SUCCESS");
   });
 
   document.getElementById("backToListBtn").addEventListener("click", closeShipCard);
@@ -873,32 +1005,47 @@ function initUI() {
   });
 
   document.getElementById("startCombatBtn").addEventListener("click", async () => {
+    const allItems = await OBR.scene.items.getItems();
+    const shipsToAdd = allItems.filter(
+      (i) => i.metadata?.[SHIP_DATA_KEY] && canSeeShip(i.metadata[SHIP_DATA_KEY])
+    );
+    myCombatHistory = [];
     combatState = {
       active: true,
       round: 1,
-      entries: sceneShips.map((item) => ({
-        itemId: item.id,
-        initiative: Math.floor(Math.random() * 20) + 1,
-        rhumbsUsed: 0,
-        feetUsed: 0
-      })).sort((a, b) => b.initiative - a.initiative),
-      history: []
+      entries: shipsToAdd
+        .map((item) => buildCombatEntry(item, Math.floor(Math.random() * 20) + 1))
+        .sort((a, b) => b.initiative - a.initiative)
     };
     await saveCombatState();
   });
 
   document.getElementById("endCombatBtn").addEventListener("click", async () => {
-    combatState = { active: false, round: 1, entries: [], history: [] };
+    myCombatHistory = [];
+    combatState = { active: false, round: 1, entries: [] };
     await saveCombatState();
   });
 
   document.getElementById("nextRoundBtn").addEventListener("click", async () => {
+    myCombatHistory = [];
     combatState.round = (combatState.round || 1) + 1;
+
+    const entryIds = combatState.entries.map((e) => e.itemId);
+    const freshItems = entryIds.length > 0 ? await OBR.scene.items.getItems(entryIds) : [];
+    const itemMap = new Map(freshItems.map((i) => [i.id, i]));
+
     for (const e of combatState.entries) {
       e.rhumbsUsed = 0;
       e.feetUsed = 0;
+      const item = itemMap.get(e.itemId);
+      if (item) {
+        const snap = getRoundCourseSnapshot(item);
+        e.startPosCol = snap.startPosCol;
+        e.startPosName = snap.startPosName;
+        e.startWindFrom = snap.startWindFrom;
+        e.startWindForce = snap.startWindForce;
+      }
     }
-    combatState.history = [];
     await saveCombatState();
   });
 
@@ -912,7 +1059,6 @@ function initUI() {
 
   document.getElementById("undoMoveBtn").addEventListener("click", undoLastCombatMove);
 
-  // Ctrl+Z внутри окна плагина для отмены последнего боевого хода
   window.addEventListener("keydown", (e) => {
     const tag = document.activeElement?.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA") return;
@@ -1088,6 +1234,14 @@ function setupBroadcastListener() {
 
 // ---------- ИНСТРУМЕНТ КОМПАСА ----------
 
+const RANGE_BANDS = [
+  { feet: 50,   label: "В упор (50 фт)",       color: "#ef5350" },
+  { feet: 200,  label: "Ближняя (200 фт)",     color: "#ff9800" },
+  { feet: 800,  label: "Средняя (800 фт)",     color: "#fdd835" },
+  { feet: 2000, label: "Дальняя (2000 фт)",    color: "#4fc3f7" },
+  { feet: 3000, label: "Предельная (3000 фт)", color: "#b39ddb" }
+];
+
 async function setupTool() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
@@ -1117,8 +1271,96 @@ async function setupTool() {
   let lastBroadcast = 0;
   let didBroadcast = false;
 
+  let hoveredToken = null;
+  let leftAltPressed = false;
+  let rightAltPressed = false;
+  let activeRangeTokenId = null;
+  let activeRangeIds = [];
+  let rangeReqId = 0;
+
   const lineId = `${ID}/line/local`;
   const labelId = `${ID}/label/local`;
+
+  async function clearRangeOverlay() {
+    rangeReqId++;
+    activeRangeTokenId = null;
+    if (activeRangeIds.length === 0) return;
+    const toDelete = activeRangeIds;
+    activeRangeIds = [];
+    await OBR.scene.local.deleteItems(toDelete);
+  }
+
+  async function showRangeOverlay(token) {
+    if (!token || activeRangeTokenId === token.id) return;
+    const reqId = ++rangeReqId;
+
+    if (activeRangeIds.length > 0) {
+      const prevIds = activeRangeIds;
+      activeRangeIds = [];
+      activeRangeTokenId = null;
+      await OBR.scene.local.deleteItems(prevIds);
+      if (reqId !== rangeReqId) return;
+    }
+
+    gridDpi = await OBR.scene.grid.getDpi();
+    if (reqId !== rangeReqId) return;
+
+    const bounds = await OBR.scene.items.getItemBounds([token.id]);
+    if (reqId !== rangeReqId) return;
+
+    const center = bounds.center;
+    const items = [];
+    const ids = [];
+
+    for (const band of RANGE_BANDS) {
+      const radiusPx = (band.feet / feetPerCell) * gridDpi;
+      const circleId = `${ID}/range/c/${band.feet}`;
+      const lblId = `${ID}/range/l/${band.feet}`;
+      ids.push(circleId, lblId);
+
+      items.push(
+        buildShape()
+          .id(circleId)
+          .shapeType("CIRCLE")
+          .width(radiusPx * 2)
+          .height(radiusPx * 2)
+          .position(center)
+          .fillColor(band.color)
+          .fillOpacity(0)
+          .strokeColor(band.color)
+          .strokeOpacity(0.85)
+          .strokeWidth(4)
+          .strokeDash([14, 10])
+          .layer("DRAWING")
+          .locked(true)
+          .disableHit(true)
+          .build()
+      );
+
+      items.push(
+        buildLabel()
+          .id(lblId)
+          .position({ x: center.x, y: center.y - radiusPx })
+          .plainText(band.label)
+          .backgroundColor("#181c28")
+          .backgroundOpacity(0.88)
+          .layer("TEXT")
+          .locked(true)
+          .disableHit(true)
+          .build()
+      );
+    }
+
+    activeRangeTokenId = token.id;
+    activeRangeIds = ids;
+    await OBR.scene.local.addItems(items);
+
+    if (reqId !== rangeReqId) {
+      activeRangeTokenId = null;
+      activeRangeIds = [];
+      await OBR.scene.local.deleteItems(ids);
+    }
+  }
 
   await OBR.tool.createMode({
     id: `${ID}/mode`,
@@ -1132,12 +1374,66 @@ async function setupTool() {
       }
     ],
 
+    onToolMove(_, event) {
+      if (!event.altKey) {
+        leftAltPressed = false;
+        rightAltPressed = false;
+      }
+
+      const target =
+        event.target && MOVABLE_LAYERS.has(event.target.layer)
+          ? event.target
+          : null;
+      hoveredToken = target;
+
+      const altActive = leftAltPressed || (event.altKey && !rightAltPressed && !event.ctrlKey);
+      if (altActive && hoveredToken && !startPos) {
+        showRangeOverlay(hoveredToken);
+      } else {
+        clearRangeOverlay();
+      }
+    },
+
+    onKeyDown(_, event) {
+      if (event.code === "AltLeft") {
+        leftAltPressed = true;
+        if (hoveredToken && !startPos) {
+          showRangeOverlay(hoveredToken);
+        }
+      } else if (event.code === "AltRight") {
+        rightAltPressed = true;
+      }
+    },
+
+    onKeyUp(_, event) {
+      if (event.code === "AltLeft") {
+        leftAltPressed = false;
+        clearRangeOverlay();
+      } else if (event.code === "AltRight") {
+        rightAltPressed = false;
+      } else if (event.key === "Alt") {
+        leftAltPressed = false;
+        rightAltPressed = false;
+        clearRangeOverlay();
+      }
+    },
+
+    onDeactivate() {
+      leftAltPressed = false;
+      rightAltPressed = false;
+      hoveredToken = null;
+      clearRangeOverlay();
+    },
+
     async onToolDragStart(_, event) {
+      clearRangeOverlay();
+
       const target = event.target;
       const interactionItems = [];
+      const measureOnly = Boolean(event.ctrlKey);
       isPrivateDrag = hideRuler;
 
-      if (moveTokenEnabled && target && !target.locked && MOVABLE_LAYERS.has(target.layer)) {
+      if (!measureOnly && moveTokenEnabled && target && !target.locked && MOVABLE_LAYERS.has(target.layer)) {
         draggedItemId = target.id;
         draggedBowOffset =
           typeof target.metadata?.[BOW_OFFSET_KEY] === "number"
@@ -1145,7 +1441,8 @@ async function setupTool() {
             : 0;
         draggedInitialRot = target.rotation || 0;
         draggedInitialHeadingDeg = ((draggedInitialRot - draggedBowOffset) % 360 + 360) % 360;
-        draggedShipData = target.metadata?.[SHIP_DATA_KEY] || null;
+        const rawShipData = target.metadata?.[SHIP_DATA_KEY] || null;
+        draggedShipData = canSeeShip(rawShipData) ? rawShipData : null;
         draggedCombatEntry = (combatState.active && draggedShipData)
           ? (combatState.entries.find((e) => e.itemId === target.id) || null)
           : null;
@@ -1156,16 +1453,18 @@ async function setupTool() {
         draggedBowOffset = 0;
         draggedInitialRot = 0;
         draggedInitialHeadingDeg = 0;
-        draggedShipData = null;
+        const hoveredShip = target && MOVABLE_LAYERS.has(target.layer) ? target : null;
+        const rawShipData = hoveredShip?.metadata?.[SHIP_DATA_KEY] || null;
+        draggedShipData = canSeeShip(rawShipData) ? rawShipData : null;
         draggedCombatEntry = null;
-        startPos = event.pointerPosition;
+        startPos = hoveredShip ? { ...hoveredShip.position } : event.pointerPosition;
       }
 
       lastFinalPos = null;
       lastAppliedDeg = draggedInitialHeadingDeg;
       lastTurnCostRhumbs = 0;
       lastMovedFeet = 0;
-      lastShiftKey = Boolean(event.shiftKey);
+      lastShiftKey = Boolean(draggedItemId && event.shiftKey);
       lastLocalUpdate = 0;
       lastBroadcast = 0;
       didBroadcast = false;
@@ -1205,7 +1504,7 @@ async function setupTool() {
       const rawPxDist = Math.hypot(dx, dy);
 
       const rawDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
-      const rotateOnly = Boolean(event.shiftKey);
+      const rotateOnly = Boolean(draggedItemId && event.shiftKey);
 
       let appliedDeg = rawDeg;
       let finalPos = pointerPos;
@@ -1215,27 +1514,44 @@ async function setupTool() {
       let extraLine = "";
 
       if (draggedShipData && draggedCombatEntry) {
-        // БОЕВОЙ РЕЖИМ: ограничиваем угол поворота и дальность хода за раунд
-        const basePerf = computeShipPerformance(draggedShipData, currentWindForce, 0, 0);
+        // Скорость на раунд зафиксирована по курсу и ветру начала раунда
+        const roundWindForce =
+          typeof draggedCombatEntry.startWindForce === "number"
+            ? draggedCombatEntry.startWindForce
+            : currentWindForce;
+        const roundWindFrom =
+          typeof draggedCombatEntry.startWindFrom === "number"
+            ? draggedCombatEntry.startWindFrom
+            : currentWindFrom;
+
+        let roundPosCol = draggedCombatEntry.startPosCol;
+        let roundPosName = draggedCombatEntry.startPosName;
+        if (typeof roundPosCol !== "number") {
+          const initRhumb = Math.round(draggedInitialHeadingDeg / 11.25) % 32;
+          let initDiff = Math.abs(initRhumb - roundWindFrom);
+          if (initDiff > 16) initDiff = 32 - initDiff;
+          const initPos = getPointOfSail(initDiff);
+          roundPosCol = initPos.col;
+          roundPosName = initPos.name;
+        }
+
+        const basePerf = computeShipPerformance(draggedShipData, roundWindForce, roundPosCol, 0);
         const usedTurn = draggedCombatEntry.rhumbsUsed || 0;
         const usedFeet = draggedCombatEntry.feetUsed || 0;
         const remTurn = Math.max(0, basePerf.effectiveTurnRate - usedTurn);
         const maxTurnDeg = remTurn * 11.25;
 
-        const degDiff = ((rawDeg - draggedInitialHeadingDeg + 540) % 360) - 180;
+        const degDiff = rawPxDist > 5
+          ? (((rawDeg - draggedInitialHeadingDeg + 540) % 360) - 180)
+          : 0;
         const clampedDegDiff = Math.max(-maxTurnDeg, Math.min(maxTurnDeg, degDiff));
         const turnLimited = Math.abs(degDiff) > maxTurnDeg + 0.5;
 
         appliedDeg = (draggedInitialHeadingDeg + clampedDegDiff + 360) % 360;
-        const appliedRhumb = Math.round(appliedDeg / 11.25) % 32;
         turnCostRhumbs = Math.min(remTurn, Math.round(Math.abs(clampedDegDiff) / 11.25));
 
-        let windDiff = Math.abs(appliedRhumb - currentWindFrom);
-        if (windDiff > 16) windDiff = 32 - windDiff;
-        const pos = getPointOfSail(windDiff);
-
         const totalTurnThisRound = usedTurn + turnCostRhumbs;
-        const perf = computeShipPerformance(draggedShipData, currentWindForce, pos.col, totalTurnThisRound);
+        const perf = computeShipPerformance(draggedShipData, roundWindForce, roundPosCol, totalTurnThisRound);
 
         const maxFeetThisRound = perf.feetPerMin < 0 ? Math.abs(perf.feetPerMin) : Math.max(0, perf.feetPerMin);
         const remFeet = Math.max(0, maxFeetThisRound - usedFeet);
@@ -1256,8 +1572,8 @@ async function setupTool() {
 
         const penaltyNote = perf.turnPenaltyFt > 0 ? `, −${perf.turnPenaltyFt} поворот` : "";
         speedLine = perf.isDrifting
-          ? `Дрейф: ${perf.knots} узл. (${Math.abs(perf.feetPerMin)} фт/мин)`
-          : `Скорость: ${perf.knots} узл. (${perf.feetPerMin} фт/мин${penaltyNote})`;
+          ? `Дрейф (${roundPosName}): ${perf.knots} узл. (${Math.abs(perf.feetPerMin)} фт/мин)`
+          : `Скорость (${roundPosName}): ${perf.knots} узл. (${perf.feetPerMin} фт/мин${penaltyNote})`;
 
         const turnTag = `Поворот: ${totalTurnThisRound}/${basePerf.effectiveTurnRate} румб.${turnLimited ? " (макс)" : ""}`;
         extraLine = rotateOnly
@@ -1265,7 +1581,6 @@ async function setupTool() {
           : `${turnTag}\nХод: ${usedFeet + movedFeet} / ${maxFeetThisRound} фт`;
 
       } else if (draggedShipData) {
-        // ВНЕ БОЯ, но фишка с привязанным кораблём — применяем ВСЕ штрафы судна!
         const rhumbIdx = Math.round(appliedDeg / 11.25) % 32;
         let windDiff = Math.abs(rhumbIdx - currentWindFrom);
         if (windDiff > 16) windDiff = 32 - windDiff;
@@ -1282,18 +1597,13 @@ async function setupTool() {
         }
         extraLine = rotateOnly ? "Поворот на месте (Shift)" : `${movedFeet} фт • ${getRangeBand(movedFeet)}`;
       } else {
-        // Свободное измерение без привязанного корабля
         const rhumbIdx = Math.round(appliedDeg / 11.25) % 32;
         let windDiff = Math.abs(rhumbIdx - currentWindFrom);
         if (windDiff > 16) windDiff = 32 - windDiff;
         const pos = getPointOfSail(windDiff);
         speedLine = getPresetSpeedText(pos.col);
 
-        if (rotateOnly) {
-          finalPos = startPos;
-          movedFeet = 0;
-        }
-        extraLine = rotateOnly ? "Поворот на месте (Shift)" : `${movedFeet} фт • ${getRangeBand(movedFeet)}`;
+        extraLine = `${movedFeet} фт • ${getRangeBand(movedFeet)}`;
       }
 
       const finalRhumb = Math.round(appliedDeg / 11.25) % 32;
@@ -1314,6 +1624,15 @@ async function setupTool() {
       if (speedLine) lines.push(speedLine);
       if (extraLine) lines.push(extraLine);
       const text = lines.join("\n");
+
+      let broadcastText = text;
+      if (draggedShipData && draggedShipData.hidden) {
+        broadcastText = [
+          `${RHUMBS[finalRhumb]} (${appliedDeg.toFixed(1)}°)`,
+          `${finalWindDiff} румб. от ветра • ${finalPosOfSail.name}`,
+          rotateOnly ? "Поворот на месте" : `${movedFeet} фт • ${getRangeBand(movedFeet)}`
+        ].join("\n");
+      }
 
       const nextRot = (appliedDeg + draggedBowOffset + 360) % 360;
       const labelAnchor = rotateOnly ? pointerPos : finalPos;
@@ -1353,7 +1672,7 @@ async function setupTool() {
         didBroadcast = true;
         OBR.broadcast.sendMessage(
           BROADCAST_CHANNEL,
-          { type: "update", playerId: myPlayerId, endPos: labelAnchor, text },
+          { type: "update", playerId: myPlayerId, endPos: labelAnchor, text: broadcastText },
           { destination: "REMOTE" }
         );
       }
@@ -1368,7 +1687,7 @@ async function setupTool() {
       const bowOffset = draggedBowOffset;
       const turnSpent = lastTurnCostRhumbs;
       const feetSpent = lastMovedFeet;
-      const rotateOnly = Boolean(event?.shiftKey ?? lastShiftKey);
+      const rotateOnly = Boolean(itemIdToMove && (event?.shiftKey ?? lastShiftKey));
       const combatEntry = draggedCombatEntry;
       const activeInteraction = interaction;
       const wasPrivate = isPrivateDrag;
@@ -1413,24 +1732,21 @@ async function setupTool() {
             }
           });
 
-          // Списываем румбы и футы в бою + сохраняем снимок для Отмены
           if (combatState.active && combatEntry) {
             const liveEntry = combatState.entries.find((e) => e.itemId === itemIdToMove);
             if (liveEntry) {
-              combatState.history = combatState.history || [];
-              combatState.history.push({
+              const appliedFeet = rotateOnly ? 0 : feetSpent;
+              myCombatHistory.push({
                 itemId: itemIdToMove,
                 prevPos: originPos,
                 prevRot: originRot,
-                prevRhumbsUsed: liveEntry.rhumbsUsed || 0,
-                prevFeetUsed: liveEntry.feetUsed || 0
+                turnSpent,
+                feetSpent: appliedFeet
               });
-              if (combatState.history.length > 20) combatState.history.shift();
+              if (myCombatHistory.length > 20) myCombatHistory.shift();
 
               liveEntry.rhumbsUsed = (liveEntry.rhumbsUsed || 0) + turnSpent;
-              if (!rotateOnly) {
-                liveEntry.feetUsed = (liveEntry.feetUsed || 0) + feetSpent;
-              }
+              liveEntry.feetUsed = (liveEntry.feetUsed || 0) + appliedFeet;
               await saveCombatState();
             }
           }
@@ -1476,11 +1792,19 @@ function syncFromMetadata(meta) {
   if (typeof meta[WIND_FORCE_KEY] === "number") currentWindForce = meta[WIND_FORCE_KEY];
   if (typeof meta[FEET_PER_CELL_KEY] === "number") feetPerCell = meta[FEET_PER_CELL_KEY];
   if (meta[COMBAT_STATE_KEY] && typeof meta[COMBAT_STATE_KEY] === "object") {
+    const nextActive = Boolean(meta[COMBAT_STATE_KEY].active);
+    const nextRound = meta[COMBAT_STATE_KEY].round || 1;
+
+    if (!nextActive || nextActive !== lastCombatActive || nextRound !== lastCombatRound) {
+      myCombatHistory = [];
+    }
+    lastCombatActive = nextActive;
+    lastCombatRound = nextRound;
+
     combatState = {
-      active: Boolean(meta[COMBAT_STATE_KEY].active),
-      round: meta[COMBAT_STATE_KEY].round || 1,
-      entries: Array.isArray(meta[COMBAT_STATE_KEY].entries) ? meta[COMBAT_STATE_KEY].entries : [],
-      history: Array.isArray(meta[COMBAT_STATE_KEY].history) ? meta[COMBAT_STATE_KEY].history : []
+      active: nextActive,
+      round: nextRound,
+      entries: Array.isArray(meta[COMBAT_STATE_KEY].entries) ? meta[COMBAT_STATE_KEY].entries : []
     };
   }
   updateRoomUI();
@@ -1519,11 +1843,17 @@ OBR.onReady(async () => {
   updateSelectionUI();
 
   OBR.player.onChange((player) => {
+    const roleChanged = isGM !== (player.role === "GM");
     isGM = player.role === "GM";
     myPlayerColor = player.color || "#6ea8fe";
     selectedTokenIds = player.selection || [];
     applyRolePermissions();
     updateSelectionUI();
+    if (roleChanged) {
+      renderBoundShipsList();
+      renderCombatTracker();
+      renderShipCard();
+    }
   });
 
   syncFromMetadata(await OBR.room.getMetadata());
