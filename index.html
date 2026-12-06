@@ -3,120 +3,405 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Furry Pirates: Компас</title>
+  <title>Furry Pirates: Компас и Бой</title>
   <style>
     :root {
       color-scheme: dark;
-      --bg: #1e2231;
-      --panel: #2a3044;
+      --bg: #1a1e2b;
+      --panel: #252b3d;
+      --panel-dark: #161a26;
+      --border: #3a435e;
       --accent: #6ea8fe;
+      --danger: #e05d5d;
+      --warn: #e5a93c;
+      --ok: #4ec27a;
       --text: #eef1f8;
-      --muted: #9aa3b8;
+      --muted: #98a2b8;
     }
-    .check-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      margin-top: 10px;
-      cursor: pointer;
-      font-size: 12px;
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
       color: var(--text);
+      font-size: 13px;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
     }
-    .check-row input { width: auto; margin: 0; cursor: pointer; }
-    * { box-sizing: border-box; font-family: system-ui, sans-serif; }
-    body { margin: 0; padding: 12px; background: var(--bg); color: var(--text); font-size: 13px; }
-    h3 { margin: 0 0 8px; font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
-    .card { background: var(--panel); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; }
-    label { display: block; font-size: 11px; color: var(--muted); margin-bottom: 4px; margin-top: 8px; }
+
+    /* Вкладки */
+    .tabs {
+      display: flex;
+      background: var(--panel-dark);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .tab-btn {
+      flex: 1;
+      padding: 10px 8px;
+      background: transparent;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      border-radius: 0;
+    }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      background: rgba(110, 168, 254, 0.08);
+    }
+
+    .tab-content {
+      display: none;
+      padding: 12px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .tab-content.active { display: block; }
+
+    h3 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+    }
+    label {
+      display: block;
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      margin-top: 8px;
+    }
     label:first-child { margin-top: 0; }
-    select, input[type="number"] {
-      width: 100%; padding: 6px 8px; border-radius: 6px;
-      border: 1px solid #3f4865; background: #181c28; color: var(--text); font-size: 12px;
+
+    select, input[type="number"], input[type="text"], textarea {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--panel-dark);
+      color: var(--text);
+      font-size: 12px;
     }
+    textarea { resize: vertical; min-height: 52px; font-family: inherit; }
+
     button {
-      background: #36415e; color: var(--text); border: 1px solid #4c5a7e;
-      border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+      background: #333d58;
+      color: var(--text);
+      border: 1px solid #4c5a7e;
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      cursor: pointer;
+      white-space: nowrap;
     }
-    button:hover { background: #465378; }
+    button:hover:not(:disabled) { background: #414e70; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: #2b5cb8; border-color: #4678d6; }
+    button.primary:hover:not(:disabled) { background: #366cd1; }
+    button.danger { background: #7a2c2c; border-color: #a13c3c; }
+    button.danger:hover:not(:disabled) { background: #963535; }
+    button.small { padding: 3px 7px; font-size: 11px; }
+
+    select:disabled, input:disabled { opacity: 0.65; cursor: not-allowed; }
+    .hidden { display: none !important; }
+
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > .grow { flex: 1; min-width: 0; }
+
     .wind-preview { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
     .compass-dial {
-      width: 52px; height: 52px; border-radius: 50%; border: 2px solid var(--accent);
+      width: 50px; height: 50px; border-radius: 50%; border: 2px solid var(--accent);
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    select:disabled, input:disabled {
-      opacity: 0.7;
-      cursor: not-allowed;
-    }
-    .hidden { display: none !important; }
     .arrow { font-size: 22px; line-height: 1; transition: transform 0.2s ease; }
-    .row { display: flex; gap: 8px; align-items: center; }
-    .row > div { flex: 1; }
+
     .toggle { display: flex; gap: 6px; margin-top: 8px; }
     .toggle label {
       flex: 1; margin: 0; text-align: center; padding: 5px; border-radius: 6px;
-      background: #181c28; border: 1px solid #3f4865; cursor: pointer; color: var(--text);
+      background: var(--panel-dark); border: 1px solid var(--border); cursor: pointer; color: var(--text);
     }
     .toggle input { display: none; }
     .toggle input:checked + span { color: var(--accent); font-weight: 600; }
+
+    .check-row {
+      display: flex; align-items: center; gap: 8px;
+      margin-top: 8px; cursor: pointer; font-size: 12px; color: var(--text);
+    }
+    .check-row input { width: auto; margin: 0; cursor: pointer; }
+
     .hint { font-size: 11px; color: var(--muted); line-height: 1.35; margin: 0; }
+
+    /* Список кораблей и трекер боя */
+    .ship-item {
+      background: var(--panel-dark);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      cursor: pointer;
+      transition: border-color 0.15s;
+    }
+    .ship-item:hover { border-color: var(--accent); }
+    .ship-item-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .ship-name { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ship-sub { font-size: 11px; color: var(--muted); }
+    .mini-stats {
+      display: flex; gap: 8px; font-size: 11px; color: var(--muted); margin-top: 4px; flex-wrap: wrap;
+    }
+
+    /* Полоски и калькулятор */
+    .stat-block {
+      background: var(--panel-dark);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px;
+      margin-bottom: 8px;
+    }
+    .stat-header {
+      display: flex; justify-content: space-between; align-items: center;
+      font-size: 12px; margin-bottom: 5px;
+    }
+    .bar-track {
+      height: 6px; background: #2c334a; border-radius: 3px; overflow: hidden; margin-bottom: 7px;
+    }
+    .bar-fill { height: 100%; transition: width 0.2s; }
+    .calc-row { display: flex; gap: 4px; align-items: center; }
+    .calc-row input { flex: 1; padding: 4px 7px; font-size: 12px; }
+    .calc-row button { padding: 4px 8px; font-weight: 700; min-width: 28px; }
+
+    .spec-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      font-size: 11px;
+      margin-bottom: 8px;
+    }
+    .spec-cell { background: var(--panel-dark); padding: 5px 7px; border-radius: 6px; }
+    .spec-cell .k { color: var(--muted); font-size: 10px; display: block; }
+    .spec-cell .v { color: var(--text); font-weight: 600; }
+
+    .warn-box {
+      background: rgba(229, 169, 60, 0.14);
+      border: 1px solid rgba(229, 169, 60, 0.45);
+      color: #ffd37a;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11px;
+      line-height: 1.35;
+      margin-bottom: 8px;
+    }
+    .danger-box {
+      background: rgba(224, 93, 93, 0.16);
+      border: 1px solid rgba(224, 93, 93, 0.5);
+      color: #ff9c9c;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11px;
+      line-height: 1.35;
+      margin-bottom: 8px;
+    }
+
+    /* Боевой трекер */
+    .combat-banner {
+      background: linear-gradient(135deg, #2d2030, #232a42);
+      border: 1px solid #8a4242;
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .init-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--panel-dark);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 6px 8px;
+      margin-bottom: 6px;
+    }
+    .init-input {
+      width: 44px !important;
+      text-align: center;
+      padding: 4px !important;
+      font-weight: 700;
+    }
+    .badge {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      background: #2e3854;
+      color: var(--accent);
+    }
+    .badge.warn { background: rgba(229, 169, 60, 0.22); color: #ffd37a; }
+    .badge.danger { background: rgba(224, 93, 93, 0.25); color: #ff9c9c; }
   </style>
 </head>
 <body>
-  <h3>
-    <span>Навигация (32 румба)</span>
-    <button id="randomWindBtn" title="Бросить d100 на силу и d4+d8 на направление">🎲 Ветер</button>
-  </h3>
+  <div class="tabs">
+    <button class="tab-btn active" data-tab="nav">🧭 Навигация</button>
+    <button class="tab-btn" data-tab="combat">⚔️ Бой</button>
+  </div>
 
-  <div class="card">
-    <label for="windSelect">Ветер дует ОТКУДА (общий для комнаты):</label>
-    <select id="windSelect"></select>
+  <!-- ВКЛАДКА 1: НАВИГАЦИЯ -->
+  <div id="tab-nav" class="tab-content active">
+    <h3>
+      <span>Навигация (32 румба)</span>
+      <button id="randomWindBtn" class="small" title="Бросить d100 на силу и d4+d8 на направление">🎲 Ветер</button>
+    </h3>
 
-    <label for="windForceSelect">Сила ветра:</label>
-    <select id="windForceSelect"></select>
+    <div class="card">
+      <label for="windSelect">Ветер дует ОТКУДА (общий для комнаты):</label>
+      <select id="windSelect"></select>
 
-    <div class="wind-preview">
-      <div class="compass-dial" title="Стрелка показывает, КУДА дует ветер">
-        <div id="windArrow" class="arrow">↓</div>
+      <label for="windForceSelect">Сила ветра:</label>
+      <select id="windForceSelect"></select>
+
+      <div class="wind-preview">
+        <div class="compass-dial" title="Стрелка показывает, КУДА дует ветер">
+          <div id="windArrow" class="arrow">↓</div>
+        </div>
+        <div>
+          <div id="windLabel" style="font-weight: 600;">С (0°)</div>
+          <div id="windForceLabel" style="font-size: 11px; color: var(--accent);">Ровный ветер</div>
+        </div>
       </div>
-      <div>
-        <div id="windLabel" style="font-weight: 600;">С (0°)</div>
-        <div id="windForceLabel" style="font-size: 11px; color: var(--accent);">Ровный ветер</div>
+    </div>
+
+    <div class="card">
+      <label for="shipSelect">Корабль для свободных замеров (если фишка не привязана):</label>
+      <select id="shipSelect"></select>
+
+      <div class="toggle">
+        <label><input type="radio" name="sailMode" value="0" checked /><span>Полные паруса</span></label>
+        <label><input type="radio" name="sailMode" value="1" /><span>Боевые паруса</span></label>
       </div>
+
+      <div class="row" style="margin-top: 8px;">
+        <div class="grow">
+          <label for="feetPerCell">Футов в 1 клетке:</label>
+          <input id="feetPerCell" type="number" value="100" min="1" step="10" />
+        </div>
+        <div style="font-size: 11px; color: var(--muted); padding-top: 14px;">
+          Поворот: <b id="turnRateLabel" style="color: var(--text);">—</b>
+        </div>
+      </div>
+
+      <label class="check-row">
+        <input type="checkbox" id="hideRuler" />
+        <span>Скрыть линейку от других</span>
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="moveToken" checked />
+        <span>Перемещать и вращать фишку</span>
+      </label>
+    </div>
+
+    <p class="hint">
+      Инструмент <b>«Компас (32 румба)»</b> на панели инструментов. Зажмите <b>Shift</b>, чтобы повернуть корабль на месте.
+    </p>
+  </div>
+
+  <!-- ВКЛАДКА 2: БОЙ И КОРАБЛИ -->
+  <div id="tab-combat" class="tab-content">
+    <!-- Главный вид вкладки Бой -->
+    <div id="combatMainView">
+      <!-- Панель боя -->
+      <div id="combatStartBox" class="card" style="text-align: center;">
+        <button id="startCombatBtn" class="primary" style="width: 100%; padding: 8px; font-weight: 700;">
+          ⚔️ НАЧАТЬ БОЙ
+        </button>
+        <p class="hint" style="margin-top: 6px;">
+          В бою ограничиваются поворот (румбы/мин) и ход за раунд с учётом повреждений и штрафа −30 фт за румб.
+        </p>
+      </div>
+
+      <div id="combatActiveBox" class="combat-banner hidden">
+        <div class="row" style="justify-content: space-between; margin-bottom: 8px;">
+          <div>
+            <b style="font-size: 14px;">⚔️ Раунд <span id="combatRoundNum">1</span></b>
+            <div class="hint">1 раунд = 1 минута (20 обычных)</div>
+          </div>
+          <div class="row" style="gap: 4px;">
+            <button id="undoMoveBtn" class="small" title="Отменить последнее перемещение (Ctrl+Z)" disabled>↩ Отмена</button>
+            <button id="nextRoundBtn" class="small primary">След. раунд ▶</button>
+          </div>
+        </div>
+
+        <div id="initiativeList"></div>
+
+        <div class="row" style="margin-top: 8px; justify-content: space-between;">
+          <button id="rollAllInitBtn" class="small">🎲 d20 всем</button>
+          <button id="endCombatBtn" class="small danger">Завершить бой</button>
+        </div>
+      </div>
+
+      <!-- Привязка корабля к фишке -->
+      <div class="card">
+        <h3><span>Привязать корабль к фишке</span></h3>
+        <div id="selectionStatus" class="hint" style="margin-bottom: 6px;">
+          Выберите фишку на карте, чтобы привязать к ней статблок.
+        </div>
+        <div class="row" style="margin-bottom: 6px;">
+          <div class="grow">
+            <select id="bindShipType"></select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="grow">
+            <input id="bindShipName" type="text" placeholder="Название судна (необязательно)" />
+          </div>
+          <button id="bindShipBtn" class="primary" disabled>Привязать</button>
+        </div>
+      </div>
+
+      <!-- Список привязанных кораблей -->
+      <div class="card">
+        <h3>
+          <span>Корабли на сцене</span>
+          <span id="shipCountBadge" class="badge">0</span>
+        </h3>
+        <div id="boundShipsList">
+          <p class="hint">Пока нет привязанных кораблей.</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Вид карточки выбранного корабля -->
+    <div id="shipCardView" class="hidden">
+      <div class="row" style="margin-bottom: 10px; justify-content: space-between;">
+        <button id="backToListBtn" class="small">← К списку</button>
+        <div class="row" style="gap: 4px;">
+          <button id="focusShipBtn" class="small" title="Найти фишку на карте">🎯 На карте</button>
+          <button id="unbindShipBtn" class="small danger" title="Удалить статблок с фишки">Отвязать</button>
+        </div>
+      </div>
+
+      <div id="shipCardBody"></div>
     </div>
   </div>
 
-  <div class="card">
-    <label for="shipSelect">Ваш корабль (для расчёта скорости):</label>
-    <select id="shipSelect"></select>
-
-    <div class="toggle">
-      <label><input type="radio" name="sailMode" value="0" checked /><span>Полные паруса</span></label>
-      <label><input type="radio" name="sailMode" value="1" /><span>Боевые паруса</span></label>
-    </div>
-
-    <div class="row" style="margin-top: 8px;">
-      <div>
-        <label for="feetPerCell">Футов в 1 клетке:</label>
-        <input id="feetPerCell" type="number" value="100" min="1" step="10" />
-      </div>
-      <div style="font-size: 11px; color: var(--muted); padding-top: 14px;">
-        Поворот: <b id="turnRateLabel" style="color: var(--text);">—</b>
-      </div>
-    </div>
-    <label class="check-row">
-      <input type="checkbox" id="hideRuler" />
-      <span>Скрыть линейку от других</span>
-    </label>
-    <label class="check-row">
-      <input type="checkbox" id="moveToken" checked />
-      <span>Перемещать и вращать фишку</span>
-    </label>
-  </div>
-
-  <p class="hint">
-    Выберите инструмент <b>«Компас (32 румба)»</b> на правой панели карты и протяните линию от корабля.
-  </p>
-
-  <script type="module" src="./main.js?v=11"></script>
+  <script type="module" src="./main.js?v=12"></script>
 </body>
 </html>

@@ -1,250 +1,17 @@
 import OBR, { buildCurve, buildLabel, buildShape } from "https://esm.sh/@owlbear-rodeo/sdk@2.4.0";
+import { RHUMBS, WIND_FORCES, SHIPS } from "./ships.js?v=12";
 
 const ID = "kisaaj.pirate-compass";
 const WIND_DIR_KEY = `${ID}/windFromIndex`;
 const WIND_FORCE_KEY = `${ID}/windForceIndex`;
 const FEET_PER_CELL_KEY = `${ID}/feetPerCell`;
+const COMBAT_STATE_KEY = `${ID}/combatState`;
 const BOW_OFFSET_KEY = `${ID}/bowOffset`;
 const BOW_ARROW_FOR_KEY = `${ID}/bowArrowFor`;
+const SHIP_DATA_KEY = `${ID}/shipData`;
 const BROADCAST_CHANNEL = `${ID}/ruler-label`;
-const remoteLabels = new Set();
-const remoteTimers = new Map();
 
 const MOVABLE_LAYERS = new Set(["CHARACTER", "MOUNT", "PROP"]);
-
-const RHUMBS = [
-  "С (N)", "СкВ (NbE)", "ССВ (NNE)", "СВкС (NEbN)",
-  "СВ (NE)", "СВкВ (NEbE)", "ВСВ (ENE)", "ВкС (EbN)",
-  "В (E)", "ВкЮ (EbS)", "ВЮВ (ESE)", "ЮВкВ (SEbE)",
-  "ЮВ (SE)", "ЮВкЮ (SEbS)", "ЮЮВ (SSE)", "ЮкВ (SbE)",
-  "Ю (S)", "ЮкЗ (SbW)", "ЮЮЗ (SSW)", "ЮЗкЮ (SWbS)",
-  "ЮЗ (SW)", "ЮЗкЗ (SWbW)", "ЗЮЗ (WSW)", "ЗкЮ (WbS)",
-  "З (W)", "ЗкС (WbN)", "ЗСЗ (WNW)", "СЗкЗ (NWbW)",
-  "СЗ (NW)", "СЗкС (NWbN)", "ССЗ (NNW)", "СкЗ (NbW)"
-];
-
-const WIND_FORCES = [
-  "Полный штиль",
-  "Слабый ветерок",
-  "Лёгкий ветер",
-  "Ровный ветер",
-  "Умеренный ветер",
-  "Сильный ветер",
-  "Шторм"
-];
-
-const SHIPS = {
-  none: { name: "— Только компас —", turn: "—" },
-  east_indian: {
-    name: "Ост-индский корабль (прямые)", turn: "1 румб/мин",
-    speeds: {
-      1: ["1.6/0.7", "2.1/0.9", "1.6/0.7", "1.1/0.4", "-0.1/-0.1", "-0.1/-0.1"],
-      2: ["3.3/1.3", "4.0/1.6", "2.9/1.1", "1.4/0.5", "-0.3/-0.3", "-0.3/-0.3"],
-      3: ["4.5/1.8", "5.5/2.2", "4.0/1.6", "2.5/1.0", "-0.4/-0.5", "-0.5/-0.5"],
-      4: ["5.5/2.2", "10.0/4.0", "7.0/2.8", "3.5/1.4", "-0.6/-0.6", "-0.6/-0.6"],
-      5: ["9.1/3.6", "12.2/4.9", "9.5/3.8", "5.0/2.0", "-0.8/-0.8", "-0.8/-0.8"],
-      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  warship_1: {
-    name: "Военный 1-го ранга (прямые)", turn: "1 румб/мин",
-    speeds: {
-      1: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.1/-0.1", "-0.1/-0.1"],
-      2: ["3.3/1.3", "4.0/1.6", "3.0/1.2", "1.5/0.6", "-0.3/-0.3", "-0.3/-0.3"],
-      3: ["4.5/1.8", "5.5/2.2", "4.0/1.6", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      4: ["5.5/2.2", "9.8/3.9", "7.0/2.8", "3.5/1.4", "-0.5/-0.5", "-0.5/-0.5"],
-      5: ["8.0/3.2", "11.8/4.7", "9.5/3.8", "5.0/2.0", "-0.7/-0.7", "-0.7/-0.7"],
-      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  warship_2: {
-    name: "Военный 2-го ранга (прямые)", turn: "1 румб/мин",
-    speeds: {
-      1: ["1.6/0.7", "2.1/0.9", "1.6/0.7", "1.1/0.4", "-0.2/-0.2", "-0.2/-0.2"],
-      2: ["3.4/1.4", "4.1/1.7", "3.1/1.2", "1.5/0.6", "-0.3/-0.3", "-0.3/-0.3"],
-      3: ["4.6/1.9", "5.6/2.3", "4.1/1.6", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      4: ["5.6/2.3", "10.0/4.0", "7.3/2.9", "3.5/1.4", "-0.5/-0.5", "-0.5/-0.5"],
-      5: ["9.1/3.6", "12.0/4.8", "9.5/3.8", "5.0/2.0", "-0.8/-0.8", "-0.8/-0.8"],
-      6: ["4.8/1.9", "6.0/2.4", "2.7/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  warship_3: {
-    name: "Военный 3-го ранга (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["1.8/0.7", "2.3/0.9", "2.0/0.8", "1.0/0.4", "-0.2/-0.2", "-0.2/-0.2"],
-      2: ["3.5/1.4", "4.5/1.8", "3.8/1.3", "2.3/0.9", "-0.4/-0.4", "-0.4/-0.4"],
-      3: ["4.8/1.9", "6.0/2.4", "5.0/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"],
-      4: ["6.0/2.4", "10.5/4.2", "7.5/3.0", "3.8/1.5", "-0.6/-0.6", "-0.6/-0.6"],
-      5: ["10.2/4.1", "12.8/5.1", "9.3/3.7", "5.3/2.1", "-1.0/-1.0", "-1.0/-1.0"],
-      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  warship_4: {
-    name: "Военный 4-го ранга (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["2.0/0.8", "2.5/1.0", "2.0/0.8", "1.3/0.5", "-0.2/-0.2", "-0.2/-0.2"],
-      2: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      3: ["5.0/2.0", "6.5/2.6", "5.0/2.0", "3.3/1.3", "-0.5/-0.5", "-0.5/-0.5"],
-      4: ["6.3/2.5", "8.0/3.2", "6.0/2.4", "4.0/1.6", "-0.6/-0.6", "-0.6/-0.6"],
-      5: ["8.8/3.5", "11.0/4.4", "8.3/3.3", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
-      6: ["4.5/1.8", "5.5/2.2", "4.3/1.7", "3.3/1.3", "-0.4/-0.4", "-0.4/-0.4"]
-    }
-  },
-  brig: {
-    name: "Бриг (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["1.8/0.7", "2.3/0.9", "1.8/0.7", "1.3/0.5", "-0.4/-0.4", "-0.4/-0.4"],
-      2: ["2.5/1.0", "3.0/1.2", "2.3/0.9", "1.5/0.6", "-0.5/-0.5", "-0.5/-0.5"],
-      3: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      4: ["5.5/2.2", "8.0/3.2", "6.0/2.4", "3.5/1.4", "-1.0/-1.0", "-1.0/-1.0"],
-      5: ["10.0/4.0", "10.5/4.2", "8.0/3.2", "5.0/2.0", "-1.2/-1.2", "-1.2/-1.2"],
-      6: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  brigantine: {
-    name: "Бригантина (смешанные)", turn: "3 румба/мин",
-    speeds: {
-      1: ["3.2/1.3", "4.2/1.6", "3.5/1.4", "2.3/0.9", "1.5/0.6", "-0.4/-0.4"],
-      2: ["4.3/1.6", "5.6/2.2", "4.5/1.8", "3.0/1.2", "2.0/0.8", "-0.5/-0.5"],
-      3: ["6.2/3.0", "9.5/3.8", "7.4/3.0", "5.0/2.0", "3.0/1.2", "-0.8/-0.8"],
-      4: ["8.0/3.6", "12.3/5.0", "9.5/3.8", "5.6/2.2", "3.3/1.3", "-1.1/-1.1"],
-      5: ["9.5/3.8", "11.5/4.6", "8.9/3.5", "6.8/2.7", "3.8/1.5", "-1.0/-1.0"],
-      6: ["4.3/1.5", "5.3/2.0", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.5/-0.4"]
-    }
-  },
-  corvette: {
-    name: "Корвет (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["4.0/1.6", "5.0/2.0", "3.8/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      2: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.1", "-0.5/-0.5", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "-0.7/-0.7", "-0.7/-0.7"],
-      4: ["8.5/3.4", "10.8/4.3", "8.0/3.2", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
-      5: ["10.0/4.0", "12.5/5.0", "9.0/3.6", "6.5/2.6", "-1.1/-1.1", "-1.1/-1.1"],
-      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  dhow: {
-    name: "Доу (латинские)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"],
-      2: ["5.8/2.3", "7.3/2.9", "5.5/2.2", "4.0/1.6", "2.8/1.1", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
-      4: ["7.8/3.1", "10.3/4.1", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
-      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
-    }
-  },
-  flute: {
-    name: "Флейт (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["2.9/1.2", "3.7/1.5", "1.8/0.7", "1.3/0.5", "-0.4/-0.4", "-0.4/-0.4"],
-      2: ["3.7/1.5", "4.5/1.8", "2.9/1.1", "2.0/0.8", "-0.5/-0.5", "-0.5/-0.5"],
-      3: ["5.1/2.0", "7.2/2.9", "5.0/2.0", "2.5/1.0", "-0.8/-0.8", "-0.8/-0.8"],
-      4: ["6.6/2.6", "9.0/3.6", "5.3/2.1", "3.5/1.4", "-1.2/-1.2", "-1.2/-1.2"],
-      5: ["9.0/3.6", "10.0/4.0", "7.5/3.0", "4.8/1.9", "-1.5/-1.5", "-1.5/-1.5"],
-      6: ["1.5/0.6", "2.0/0.8", "1.5/0.6", "1.0/0.4", "-0.2/-0.2", "-0.2/-0.2"]
-    }
-  },
-  frigate: {
-    name: "Фрегат (прямые)", turn: "2 румба/мин",
-    speeds: {
-      1: ["3.8/1.5", "4.8/1.9", "3.4/1.5", "2.5/1.0", "-0.4/-0.4", "-0.4/-0.4"],
-      2: ["4.6/1.9", "5.8/2.3", "4.4/1.8", "2.8/1.1", "-0.5/-0.5", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "-0.8/-0.7", "-0.8/-0.7"],
-      4: ["8.5/3.4", "10.8/4.3", "8.0/3.2", "5.5/2.2", "-0.9/-0.9", "-0.9/-0.9"],
-      5: ["10.2/4.1", "12.6/5.0", "9.1/3.6", "6.5/2.6", "-1.1/-1.1", "-1.1/-1.1"],
-      6: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "-0.5/-0.5", "-0.5/-0.5"]
-    }
-  },
-  galley: {
-    name: "Галера (латинские + вёсла)", turn: "4 румба/мин", calmSpeed: 2.0,
-    speeds: {
-      1: ["2.0/2.0", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0"],
-      2: ["2.5/2.0", "3.0/2.0", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0"],
-      3: ["4.0/2.0", "5.0/2.0", "3.8/2.0", "2.5/2.0", "2.0/2.0", "1.8/1.8"],
-      4: ["5.5/2.2", "7.5/3.0", "5.8/2.3", "3.5/2.0", "2.5/2.0", "1.7/1.7"],
-      5: ["8.0/3.2", "10.5/4.2", "8.0/3.2", "5.0/2.0", "2.8/2.0", "1.0/1.0"],
-      6: ["3.0/2.2", "2.3/2.0", "2.0/2.0", "2.0/2.0", "2.0/2.0", "0.5/0.5"]
-    }
-  },
-  junk: {
-    name: "Джонка (джонковые)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.2/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"],
-      2: ["5.8/2.3", "7.3/2.9", "5.4/2.2", "3.8/1.5", "2.8/1.1", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
-      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
-      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
-    }
-  },
-  prao: {
-    name: "Прао (латинские + вёсла)", turn: "4 румба/мин", calmSpeed: 2.0,
-    speeds: {
-      1: ["4.4/2.0", "5.5/2.2", "4.2/2.0", "3.0/2.0", "2.5/2.0", "2.0/2.0"],
-      2: ["6.0/2.4", "7.3/2.9", "5.5/2.2", "4.0/2.0", "3.0/2.0", "2.0/2.0"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/2.0", "3.3/2.0", "1.8/1.8"],
-      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.2/2.1", "3.4/2.0", "1.7/1.7"],
-      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.5/2.0", "1.5/1.5"],
-      6: ["3.5/2.0", "4.5/2.0", "3.5/2.0", "2.3/2.0", "2.0/2.0", "0.5/0.5"]
-    }
-  },
-  schooner: {
-    name: "Шхуна (косые)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.5/1.8", "5.4/2.2", "4.0/1.6", "2.9/1.2", "2.0/0.8", "-0.4/-0.4"],
-      2: ["5.8/2.3", "7.3/2.9", "5.6/2.2", "4.0/1.6", "2.8/1.1", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
-      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.5/1.4", "-0.8/-0.8"],
-      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.6/-0.6"]
-    }
-  },
-  sloop: {
-    name: "Шлюп (косые)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.3/0.9", "-0.4/-0.4"],
-      2: ["5.8/2.3", "7.3/2.9", "5.5/2.2", "3.8/1.5", "2.8/1.1", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.7/-0.7"],
-      4: ["7.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.6/1.4", "-0.8/-0.8"],
-      5: ["9.3/3.7", "11.8/4.7", "9.0/3.6", "7.0/2.8", "4.3/1.7", "-1.0/-1.0"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
-    }
-  },
-  xebec: {
-    name: "Шебека (смешанные)", turn: "3 румба/мин",
-    speeds: {
-      1: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.5/0.6", "-0.4/-0.4"],
-      2: ["4.8/1.9", "6.0/2.4", "4.5/1.8", "3.0/1.2", "2.0/0.8", "-0.5/-0.5"],
-      3: ["6.8/3.1", "10.0/4.0", "7.5/3.0", "5.0/2.0", "3.0/1.2", "-0.8/-0.8"],
-      4: ["8.1/3.2", "12.2/4.9", "9.5/3.8", "5.6/2.2", "3.3/1.3", "-1.1/-1.1"],
-      5: ["9.5/3.8", "11.5/4.6", "9.0/3.6", "6.8/2.7", "3.8/1.5", "-1.0/-1.0"],
-      6: ["4.3/1.7", "5.3/2.1", "4.0/1.6", "2.8/1.1", "2.0/0.8", "-0.4/-0.4"]
-    }
-  },
-  lugger: {
-    name: "Люггер (люгерные)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.1/1.6", "5.2/2.0", "3.9/1.6", "2.6/1.0", "2.0/0.8", "-0.4/-0.4"],
-      2: ["5.6/2.2", "7.0/2.8", "5.3/2.1", "3.6/1.4", "2.6/1.0", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.6/-0.6"],
-      4: ["7.5/3.0", "9.5/3.8", "7.3/2.9", "4.7/1.9", "3.0/1.2", "-0.8/-0.8"],
-      5: ["8.8/3.5", "11.0/4.4", "8.5/3.4", "6.5/2.6", "3.9/1.6", "-0.9/-0.9"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
-    }
-  },
-  yawl: {
-    name: "Йол (косые)", turn: "4 румба/мин",
-    speeds: {
-      1: ["4.5/1.8", "5.4/2.2", "4.2/1.7", "3.0/1.2", "2.3/0.9", "-0.4/-0.4"],
-      2: ["6.0/2.4", "7.9/3.0", "5.6/2.2", "4.0/1.6", "3.0/1.2", "-0.5/-0.5"],
-      3: ["6.8/2.7", "8.5/3.4", "6.5/2.6", "4.3/1.7", "3.3/1.3", "-0.6/-0.6"],
-      4: ["7.6/3.0", "9.7/3.9", "7.2/2.9", "4.8/1.9", "3.2/1.3", "-0.7/-0.7"],
-      5: ["9.0/3.6", "11.5/4.6", "8.8/3.5", "6.8/2.7", "4.0/1.6", "-0.8/-0.8"],
-      6: ["3.5/1.4", "4.5/1.8", "3.5/1.4", "2.3/0.9", "1.8/0.7", "-0.4/-0.4"]
-    }
-  }
-};
 
 let isGM = false;
 let myPlayerId = "";
@@ -258,6 +25,28 @@ let selectedShipId = "brigantine";
 let sailMode = 0;
 let feetPerCell = 100;
 let gridDpi = 150;
+
+let selectedTokenIds = [];
+let sceneShips = []; // Array of OBR items with SHIP_DATA_KEY
+let openShipItemId = null;
+
+let combatState = {
+  active: false,
+  round: 1,
+  entries: [], // { itemId, initiative, rhumbsUsed, feetUsed }
+  history: []  // { itemId, prevPos, prevRot, prevRhumbsUsed, prevFeetUsed }
+};
+
+const remoteLabels = new Set();
+const remoteTimers = new Map();
+
+function esc(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
 
 function getPointOfSail(diffRhumbs) {
   if (diffRhumbs >= 14) return { name: "Фордевинд", col: 0 };
@@ -277,7 +66,173 @@ function getRangeBand(feet) {
   return "Запредельная";
 }
 
-function getSpeedText(col) {
+function createShipData(typeId, customName) {
+  const tpl = SHIPS[typeId];
+  return {
+    typeId,
+    name: (customName && customName.trim()) || tpl.shortName || tpl.name,
+    size: tpl.size,
+    draft: tpl.draft,
+    minCrew: tpl.minCrew,
+    crewCap: tpl.crewCap,
+    curCrew: Math.min(tpl.crewCap, Math.max(tpl.minCrew * 3, tpl.minCrew + 20)),
+    maxSails: tpl.maxSails,
+    curSails: tpl.maxSails,
+    maxHull: tpl.maxHull,
+    curHull: tpl.maxHull,
+    pumpReq: tpl.pumpReq,
+    pumpsActive: false,
+    reefDamage: false,
+    gunports: tpl.gunports,
+    cannonMax: tpl.cannonMax,
+    baseTurnRate: tpl.turnRate,
+    maxMasts: tpl.masts,
+    curMasts: tpl.masts,
+    rudderDamaged: false,
+    sailMode: 0, // 0 = Полные, 1 = Боевые
+    notes: tpl.notes || ""
+  };
+}
+
+// Расчёт реальных характеристик корабля с учётом ВСЕХ повреждений (работает и в бою, и вне боя)
+function computeShipPerformance(ship, windForce, pointOfSailCol, turnedRhumbsThisRound = 0) {
+  const tpl = SHIPS[ship.typeId];
+  if (!tpl || !tpl.speeds) {
+    return {
+      knots: 0, feetPerMin: 0, effectiveTurnRate: ship.baseTurnRate || 0,
+      outOfControl: false, deckCrew: ship.curCrew, gunCrew: 0, warnings: []
+    };
+  }
+
+  const warnings = [];
+  const hullRatio = ship.maxHull > 0 ? Math.max(0, Math.min(1, ship.curHull / ship.maxHull)) : 0;
+  const sailRatio = ship.maxSails > 0 ? Math.max(0, Math.min(1, ship.curSails / ship.maxSails)) : 0;
+
+  // Экипаж и помпы
+  const hullLeaking = ship.curHull > 0 && (ship.reefDamage ? hullRatio < 1 : hullRatio < 0.5);
+  const pumpsWorking = Boolean(ship.pumpsActive && ship.curCrew >= ship.pumpReq);
+  if (ship.pumpsActive && ship.curCrew < ship.pumpReq) {
+    warnings.push(`Не хватает людей для помп (нужно ${ship.pumpReq})`);
+  }
+
+  const deckCrew = ship.pumpsActive ? Math.max(0, ship.curCrew - ship.pumpReq) : ship.curCrew;
+  const outOfControl = deckCrew < ship.minCrew * 0.25;
+  const gunCrew = Math.max(0, deckCrew - ship.minCrew);
+
+  // Скорость поворота
+  let turn = ship.baseTurnRate;
+  if (sailRatio < 1) {
+    turn = Math.max(1, Math.round(turn * sailRatio));
+  }
+  if (outOfControl) {
+    turn = 0;
+    warnings.push("Потеря управления (экипаж < 25% минимума)");
+  } else if (deckCrew < ship.minCrew) {
+    turn = Math.max(1, Math.round(turn * (deckCrew / ship.minCrew)));
+    warnings.push(`Нехватка команды на палубе (${deckCrew}/${ship.minCrew})`);
+  }
+
+  if (ship.rudderDamaged) {
+    if (sailRatio <= 0.5) {
+      turn = 0;
+      warnings.push("Руль сбит + потеря ≥50% парусов: поворот 0");
+    } else {
+      turn = Math.floor(turn / 2);
+      warnings.push("Сбит руль: скорость поворота вдвое ниже");
+    }
+  }
+
+  // Базовая скорость по таблице
+  let baseKnots = 0;
+  let driftKnots = 0;
+  if (windForce === 0) {
+    baseKnots = tpl.calmSpeed || 0;
+    driftKnots = 0;
+  } else {
+    const rawPair = tpl.speeds[windForce][pointOfSailCol].split("/");
+    baseKnots = parseFloat(rawPair[ship.sailMode ? 1 : 0]);
+    const driftPair = tpl.speeds[windForce][5].split("/");
+    driftKnots = parseFloat(driftPair[ship.sailMode ? 1 : 0]);
+  }
+
+  let knots = baseKnots;
+  let isDrifting = false;
+
+  if (ship.curHull <= 0) {
+    knots = Number((driftKnots * 0.5).toFixed(1));
+    isDrifting = true;
+    warnings.push("Корпус разрушен: корабль тонет (½ дрейфа)");
+  } else if (baseKnots <= 0) {
+    knots = baseKnots;
+    isDrifting = baseKnots < 0;
+  } else {
+    // Повреждение парусов
+    let sailMult = sailRatio;
+    if (ship.curSails <= 0) {
+      sailMult = 0;
+      warnings.push("Паруса уничтожены (только дрейф)");
+    } else if (sailRatio < 1) {
+      warnings.push(`Паруса повреждены (${Math.round(sailRatio * 100)}%)`);
+    }
+
+    // Повреждение корпуса (если помпы не откачивают воду)
+    let hullMult = 1;
+    if (hullLeaking && !pumpsWorking) {
+      if (ship.reefDamage) {
+        hullMult = hullRatio;
+        warnings.push(`Пробоина от рифов (помпы выкл): ход ×${Math.round(hullRatio * 100)}%`);
+      } else if (hullRatio <= 0.25) {
+        hullMult = 0.5;
+        warnings.push("Пробоина ≥75% (помпы выкл): скорость −50%");
+      } else {
+        hullMult = 0.75;
+        warnings.push("Пробоина >50% (помпы выкл): скорость −25%");
+      }
+    }
+
+    if (sailMult === 0 && !tpl.calmSpeed) {
+      knots = driftKnots;
+      isDrifting = true;
+    } else {
+      knots = baseKnots * sailMult * hullMult;
+      // Округляем вверх до 0.1 узла (по правилам стр. 66)
+      knots = Math.ceil(knots * 10 - 1e-9) / 10;
+      if (tpl.calmSpeed && knots < driftKnots) {
+        knots = driftKnots;
+      }
+    }
+  }
+
+  // Штраф за поворот в боевом раунде: −0.3 узла (−30 фт) за каждый румб
+  let turnPenaltyFt = 0;
+  if (turnedRhumbsThisRound > 0 && knots > 0 && !isDrifting) {
+    turnPenaltyFt = Math.round(turnedRhumbsThisRound * 30);
+    knots = Math.max(0, Number((knots - turnedRhumbsThisRound * 0.3).toFixed(1)));
+  }
+
+  if (ship.sailMode === 0) {
+    warnings.push("Полные паруса: штраф −20 ко всем атакам");
+  }
+  if (windForce === 6) {
+    warnings.push("Шторм: штраф −20 (или −50) ко всем атакам");
+  }
+
+  return {
+    knots,
+    feetPerMin: Math.round(knots * 100),
+    effectiveTurnRate: turn,
+    outOfControl,
+    deckCrew,
+    gunCrew,
+    hullLeaking,
+    pumpsWorking,
+    isDrifting,
+    turnPenaltyFt,
+    warnings
+  };
+}
+
+function getPresetSpeedText(col) {
   const ship = SHIPS[selectedShipId];
   if (!ship || !ship.speeds) return "";
   if (currentWindForce === 0) {
@@ -310,7 +265,473 @@ function updateRoomUI() {
   document.getElementById("windArrow").style.transform = `rotate(${currentWindFrom * 11.25}deg)`;
 }
 
+async function saveCombatState() {
+  await OBR.room.setMetadata({ [COMBAT_STATE_KEY]: combatState });
+}
+
+async function updateShipMetadata(itemId, updater) {
+  await OBR.scene.items.updateItems([itemId], (items) => {
+    for (const item of items) {
+      if (item.metadata?.[SHIP_DATA_KEY]) {
+        updater(item.metadata[SHIP_DATA_KEY]);
+      }
+    }
+  });
+}
+
+// ---------- UI ВКЛАДКИ "БОЙ" ----------
+
+function updateSelectionUI() {
+  const statusEl = document.getElementById("selectionStatus");
+  const btn = document.getElementById("bindShipBtn");
+  if (!statusEl || !btn) return;
+
+  if (selectedTokenIds.length === 1) {
+    const existing = sceneShips.find((i) => i.id === selectedTokenIds[0]);
+    if (existing) {
+      statusEl.innerHTML = `Выбрана фишка: <b>${esc(existing.metadata[SHIP_DATA_KEY].name)}</b> (перепривязка заменит статблок).`;
+    } else {
+      statusEl.innerHTML = `Выбрана 1 фишка — можно привязать корабль.`;
+    }
+    btn.disabled = false;
+  } else if (selectedTokenIds.length > 1) {
+    statusEl.textContent = `Выбрано фишек: ${selectedTokenIds.length}. Выберите ровно 1 фишку.`;
+    btn.disabled = true;
+  } else {
+    statusEl.textContent = "Выберите фишку на карте, чтобы привязать к ней статблок.";
+    btn.disabled = true;
+  }
+}
+
+function renderBoundShipsList() {
+  const container = document.getElementById("boundShipsList");
+  const badge = document.getElementById("shipCountBadge");
+  if (!container || !badge) return;
+
+  badge.textContent = String(sceneShips.length);
+
+  if (sceneShips.length === 0) {
+    container.innerHTML = `<p class="hint">Пока нет привязанных кораблей. Выберите фишку на карте и нажмите «Привязать».</p>`;
+    return;
+  }
+
+  const inCombatSet = new Set(combatState.entries.map((e) => e.itemId));
+
+  container.innerHTML = sceneShips.map((item) => {
+    const s = item.metadata[SHIP_DATA_KEY];
+    const perf = computeShipPerformance(s, currentWindForce, 1, 0);
+    const inCombat = inCombatSet.has(item.id);
+    const addBtn = combatState.active && !inCombat
+      ? `<button class="small primary add-combat-btn" data-id="${esc(item.id)}">+ В бой</button>`
+      : (inCombat ? `<span class="badge">В бою</span>` : "");
+
+    return `
+      <div class="ship-item" data-open-id="${esc(item.id)}">
+        <div class="ship-item-top">
+          <div class="ship-name">${esc(s.name)}</div>
+          <div class="row" style="gap: 4px;">
+            ${addBtn}
+            <button class="small open-card-btn" data-id="${esc(item.id)}">Карточка</button>
+          </div>
+        </div>
+        <div class="ship-sub">${esc(SHIPS[s.typeId]?.shortName || s.typeId)} • ${s.sailMode ? "Боевые" : "Полные"} паруса • Поворот ${perf.effectiveTurnRate} румб.</div>
+        <div class="mini-stats">
+          <span>🛡 Корпус: <b>${s.curHull}/${s.maxHull}</b></span>
+          <span>⛵ Паруса: <b>${s.curSails}/${s.maxSails}</b></span>
+          <span>👥 Команда: <b>${s.curCrew}</b></span>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  container.querySelectorAll(".ship-item").forEach((el) => {
+    el.addEventListener("click", (e) => {
+      if (e.target.closest(".add-combat-btn")) return;
+      openShipCard(el.dataset.openId);
+    });
+  });
+
+  container.querySelectorAll(".add-combat-btn").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.id;
+      if (!combatState.entries.some((x) => x.itemId === id)) {
+        const init = Math.floor(Math.random() * 20) + 1;
+        combatState.entries.push({ itemId: id, initiative: init, rhumbsUsed: 0, feetUsed: 0 });
+        combatState.entries.sort((a, b) => b.initiative - a.initiative);
+        await saveCombatState();
+      }
+    });
+  });
+}
+
+function renderCombatTracker() {
+  const startBox = document.getElementById("combatStartBox");
+  const activeBox = document.getElementById("combatActiveBox");
+  const roundEl = document.getElementById("combatRoundNum");
+  const listEl = document.getElementById("initiativeList");
+  const undoBtn = document.getElementById("undoMoveBtn");
+
+  if (!startBox || !activeBox) return;
+
+  startBox.classList.toggle("hidden", combatState.active);
+  activeBox.classList.toggle("hidden", !combatState.active);
+
+  if (!combatState.active) return;
+
+  roundEl.textContent = String(combatState.round || 1);
+  undoBtn.disabled = !combatState.history || combatState.history.length === 0;
+
+  const shipMap = new Map(sceneShips.map((i) => [i.id, i.metadata[SHIP_DATA_KEY]]));
+
+  if (combatState.entries.length === 0) {
+    listEl.innerHTML = `<p class="hint">Добавьте корабли кнопкой «+ В бой» из списка ниже.</p>`;
+    return;
+  }
+
+  listEl.innerHTML = combatState.entries.map((entry) => {
+    const s = shipMap.get(entry.itemId);
+    if (!s) {
+      return `
+        <div class="init-row">
+          <div class="grow hint">Фишка удалена со сцены</div>
+          <button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}">×</button>
+        </div>
+      `;
+    }
+    const perf = computeShipPerformance(s, currentWindForce, 1, 0);
+    const fullSailWarn = s.sailMode === 0 ? `<span class="badge warn" title="Штраф −20 к атакам">Полн. −20</span>` : "";
+    const oocWarn = perf.outOfControl ? `<span class="badge danger">Нет упр.</span>` : "";
+
+    return `
+      <div class="init-row">
+        <input class="init-input" type="number" value="${entry.initiative}" data-id="${esc(entry.itemId)}" title="Инициатива (d20)" />
+        <button class="small roll-one-btn" data-id="${esc(entry.itemId)}" title="Бросить d20">🎲</button>
+        <div class="grow" style="cursor: pointer;" data-open-id="${esc(entry.itemId)}">
+          <div class="ship-name" style="font-size: 12px;">${esc(s.name)} ${fullSailWarn} ${oocWarn}</div>
+          <div class="hint">
+            Поворот: <b>${entry.rhumbsUsed || 0}/${perf.effectiveTurnRate}</b> румб. •
+            Ход: <b>${entry.feetUsed || 0}</b> фт
+          </div>
+        </div>
+        <button class="small danger remove-combat-btn" data-id="${esc(entry.itemId)}" title="Убрать из боя">×</button>
+      </div>
+    `;
+  }).join("");
+
+  listEl.querySelectorAll(".init-input").forEach((inp) => {
+    inp.addEventListener("change", async () => {
+      const id = inp.dataset.id;
+      const entry = combatState.entries.find((e) => e.itemId === id);
+      if (entry) {
+        entry.initiative = Number(inp.value) || 0;
+        combatState.entries.sort((a, b) => b.initiative - a.initiative);
+        await saveCombatState();
+      }
+    });
+  });
+
+  listEl.querySelectorAll(".roll-one-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
+      const entry = combatState.entries.find((e) => e.itemId === id);
+      if (entry) {
+        entry.initiative = Math.floor(Math.random() * 20) + 1;
+        combatState.entries.sort((a, b) => b.initiative - a.initiative);
+        await saveCombatState();
+      }
+    });
+  });
+
+  listEl.querySelectorAll("[data-open-id]").forEach((el) => {
+    el.addEventListener("click", () => openShipCard(el.dataset.openId));
+  });
+
+  listEl.querySelectorAll(".remove-combat-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
+      combatState.entries = combatState.entries.filter((e) => e.itemId !== id);
+      await saveCombatState();
+    });
+  });
+}
+
+function getBarColor(pct) {
+  if (pct <= 25) return "var(--danger)";
+  if (pct <= 50) return "var(--warn)";
+  return "var(--ok)";
+}
+
+function openShipCard(itemId) {
+  openShipItemId = itemId;
+  document.getElementById("combatMainView").classList.add("hidden");
+  document.getElementById("shipCardView").classList.remove("hidden");
+  renderShipCard();
+}
+
+function closeShipCard() {
+  openShipItemId = null;
+  document.getElementById("shipCardView").classList.add("hidden");
+  document.getElementById("combatMainView").classList.remove("hidden");
+}
+
+function applyCalcExpression(current, maxLimit, rawText, mode) {
+  const str = String(rawText || "").trim().replace(",", ".");
+  if (!str) return current;
+  const num = parseInt(str, 10);
+  if (Number.isNaN(num)) return current;
+
+  let next = current;
+  if (mode === "set") {
+    next = num;
+  } else if (mode === "sub") {
+    next = current - Math.abs(num);
+  } else if (mode === "add") {
+    next = current + Math.abs(num);
+  } else if (mode === "enter") {
+    if (str.startsWith("+")) next = current + Math.abs(num);
+    else if (str.startsWith("-")) next = current - Math.abs(num);
+    else next = current - Math.abs(num); // По Enter простое число списывается как урон
+  }
+
+  return Math.max(0, maxLimit != null ? Math.min(maxLimit, next) : next);
+}
+
+function renderShipCard() {
+  if (!openShipItemId) return;
+  const item = sceneShips.find((i) => i.id === openShipItemId);
+  if (!item) {
+    closeShipCard();
+    return;
+  }
+
+  const s = item.metadata[SHIP_DATA_KEY];
+  const tpl = SHIPS[s.typeId] || {};
+  const perf = computeShipPerformance(s, currentWindForce, 1, 0);
+
+  const hullPct = s.maxHull > 0 ? Math.round((s.curHull / s.maxHull) * 100) : 0;
+  const sailPct = s.maxSails > 0 ? Math.round((s.curSails / s.maxSails) * 100) : 0;
+  const crewPct = s.crewCap > 0 ? Math.min(100, Math.round((s.curCrew / s.crewCap) * 100)) : 0;
+
+  const warningsHtml = perf.warnings.length > 0
+    ? `<div class="${s.curHull <= 0 || perf.outOfControl ? "danger-box" : "warn-box"}">${perf.warnings.map((w) => `• ${esc(w)}`).join("<br>")}</div>`
+    : "";
+
+  const body = document.getElementById("shipCardBody");
+  body.innerHTML = `
+    <div class="card">
+      <label for="cardShipName">Название корабля (${esc(tpl.shortName || s.typeId)}):</label>
+      <input id="cardShipName" type="text" value="${esc(s.name)}" />
+
+      <div class="toggle" style="margin-top: 8px;">
+        <label><input type="radio" name="cardSailMode" value="0" ${s.sailMode === 0 ? "checked" : ""} /><span>Полные паруса</span></label>
+        <label><input type="radio" name="cardSailMode" value="1" ${s.sailMode === 1 ? "checked" : ""} /><span>Боевые паруса</span></label>
+      </div>
+    </div>
+
+    ${warningsHtml}
+
+    <!-- Калькуляторы Корпус / Паруса / Экипаж -->
+    <div class="stat-block">
+      <div class="stat-header">
+        <b>🛡 Очки корпуса</b>
+        <span><b>${s.curHull}</b> / ${s.maxHull} (${hullPct}%)</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width:${hullPct}%; background:${getBarColor(hullPct)};"></div></div>
+      <div class="calc-row">
+        <input id="calcHull" type="text" placeholder="урон / ремонт (Enter = −)" />
+        <button class="calc-btn danger" data-field="hull" data-op="sub" title="Нанести урон">−</button>
+        <button class="calc-btn" data-field="hull" data-op="add" title="Починить">+</button>
+        <button class="calc-btn" data-field="hull" data-op="set" title="Задать точно">=</button>
+      </div>
+      <label class="check-row" style="margin-top:6px;">
+        <input type="checkbox" id="cardPumps" ${s.pumpsActive ? "checked" : ""} />
+        <span>Помпы работают (занято ${s.pumpReq} матросов)</span>
+      </label>
+      <label class="check-row" style="margin-top:4px;">
+        <input type="checkbox" id="cardReef" ${s.reefDamage ? "checked" : ""} />
+        <span>Пробоина от рифов / скал</span>
+      </label>
+    </div>
+
+    <div class="stat-block">
+      <div class="stat-header">
+        <b>⛵ Очки парусов</b>
+        <span><b>${s.curSails}</b> / ${s.maxSails} (${sailPct}%)</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width:${sailPct}%; background:${getBarColor(sailPct)};"></div></div>
+      <div class="calc-row">
+        <input id="calcSails" type="text" placeholder="урон / починка (Enter = −)" />
+        <button class="calc-btn danger" data-field="sails" data-op="sub">−</button>
+        <button class="calc-btn" data-field="sails" data-op="add">+</button>
+        <button class="calc-btn" data-field="sails" data-op="set">=</button>
+      </div>
+      <div class="row" style="margin-top: 8px; justify-content: space-between;">
+        <span style="font-size: 12px;">Мачты: <b>${s.curMasts} / ${s.maxMasts}</b></span>
+        <div class="row" style="gap: 4px;">
+          <button id="hitMastBtn" class="small danger" ${s.curMasts <= 0 ? "disabled" : ""}>− Сбить мачту</button>
+          <button id="fixMastBtn" class="small" ${s.curMasts >= s.maxMasts ? "disabled" : ""}>+</button>
+        </div>
+      </div>
+      <label class="check-row" style="margin-top:6px;">
+        <input type="checkbox" id="cardRudder" ${s.rudderDamaged ? "checked" : ""} />
+        <span>Руль сбит (поворот ×½, или 0 при ≤50% парусов)</span>
+      </label>
+    </div>
+
+    <div class="stat-block">
+      <div class="stat-header">
+        <b>👥 Текущий экипаж</b>
+        <span><b>${s.curCrew}</b> / ${s.crewCap}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width:${crewPct}%; background:var(--accent);"></div></div>
+      <div class="calc-row">
+        <input id="calcCrew" type="text" placeholder="потери / найм (Enter = −)" />
+        <button class="calc-btn danger" data-field="crew" data-op="sub">−</button>
+        <button class="calc-btn" data-field="crew" data-op="add">+</button>
+        <button class="calc-btn" data-field="crew" data-op="set">=</button>
+      </div>
+      <div class="hint" style="margin-top:6px;">
+        На палубе: <b>${perf.deckCrew}</b> (мин. ${s.minCrew}) • Свободно на пушки: <b>${perf.gunCrew}</b>
+      </div>
+    </div>
+
+    <!-- Паспортные данные корабля -->
+    <div class="card">
+      <div class="spec-grid">
+        <div class="spec-cell"><span class="k">Размер</span><span class="v">${esc(s.size)}</span></div>
+        <div class="spec-cell"><span class="k">Осадка</span><span class="v">${esc(s.draft)}</span></div>
+        <div class="spec-cell"><span class="k">Мин. экипаж</span><span class="v">${s.minCrew}</span></div>
+        <div class="spec-cell"><span class="k">Вместимость</span><span class="v">${s.crewCap}</span></div>
+        <div class="spec-cell"><span class="k">Расчёт на помпы</span><span class="v">${s.pumpReq}</span></div>
+        <div class="spec-cell"><span class="k">Поворот (тек. / база)</span><span class="v">${perf.effectiveTurnRate} / ${s.baseTurnRate} румб.</span></div>
+      </div>
+      <div class="spec-cell" style="margin-bottom:6px;">
+        <span class="k">Пушечные порты</span>
+        <span class="v">${esc(s.gunports)}</span>
+      </div>
+      <div class="spec-cell" style="margin-bottom:6px;">
+        <span class="k">Максимум артиллерии</span>
+        <span class="v">${esc(s.cannonMax)}</span>
+      </div>
+      <label for="cardNotes">Примечания:</label>
+      <textarea id="cardNotes">${esc(s.notes)}</textarea>
+    </div>
+  `;
+
+  // Обработчики карточки
+  document.getElementById("cardShipName").addEventListener("change", async (e) => {
+    const val = e.target.value.trim() || tpl.shortName;
+    await updateShipMetadata(item.id, (ship) => { ship.name = val; });
+  });
+
+  body.querySelectorAll('input[name="cardSailMode"]').forEach((r) => {
+    r.addEventListener("change", async (e) => {
+      const mode = Number(e.target.value);
+      await updateShipMetadata(item.id, (ship) => { ship.sailMode = mode; });
+    });
+  });
+
+  document.getElementById("cardPumps").addEventListener("change", async (e) => {
+    await updateShipMetadata(item.id, (ship) => { ship.pumpsActive = e.target.checked; });
+  });
+  document.getElementById("cardReef").addEventListener("change", async (e) => {
+    await updateShipMetadata(item.id, (ship) => { ship.reefDamage = e.target.checked; });
+  });
+  document.getElementById("cardRudder").addEventListener("change", async (e) => {
+    await updateShipMetadata(item.id, (ship) => { ship.rudderDamaged = e.target.checked; });
+  });
+  document.getElementById("cardNotes").addEventListener("change", async (e) => {
+    await updateShipMetadata(item.id, (ship) => { ship.notes = e.target.value; });
+  });
+
+  // Мачты (по правилам стр. 66: потеря мачты снимает все, 1/2 или 1/3 текущих Очков парусов)
+  document.getElementById("hitMastBtn").addEventListener("click", async () => {
+    await updateShipMetadata(item.id, (ship) => {
+      if (ship.curMasts <= 0) return;
+      ship.curMasts -= 1;
+      if (ship.curMasts === 0 || ship.maxMasts <= 1) {
+        ship.curSails = 0;
+      } else if (ship.maxMasts === 2) {
+        ship.curSails = Math.floor(ship.curSails / 2);
+      } else {
+        ship.curSails = Math.floor(ship.curSails * (2 / 3));
+      }
+    });
+  });
+
+  document.getElementById("fixMastBtn").addEventListener("click", async () => {
+    await updateShipMetadata(item.id, (ship) => {
+      ship.curMasts = Math.min(ship.maxMasts, ship.curMasts + 1);
+    });
+  });
+
+  // Калькуляторы
+  const fieldMap = {
+    hull: { inputId: "calcHull", curKey: "curHull", maxKey: "maxHull" },
+    sails: { inputId: "calcSails", curKey: "curSails", maxKey: "maxSails" },
+    crew: { inputId: "calcCrew", curKey: "curCrew", maxKey: null }
+  };
+
+  async function runCalc(field, op) {
+    const cfg = fieldMap[field];
+    const inp = document.getElementById(cfg.inputId);
+    const val = inp.value;
+    if (!val.trim()) return;
+    inp.value = "";
+    await updateShipMetadata(item.id, (ship) => {
+      const maxLim = cfg.maxKey ? ship[cfg.maxKey] : ship.crewCap * 2;
+      ship[cfg.curKey] = applyCalcExpression(ship[cfg.curKey], maxLim, val, op);
+    });
+  }
+
+  body.querySelectorAll(".calc-btn").forEach((btn) => {
+    btn.addEventListener("click", () => runCalc(btn.dataset.field, btn.dataset.op));
+  });
+
+  Object.entries(fieldMap).forEach(([field, cfg]) => {
+    document.getElementById(cfg.inputId).addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        runCalc(field, "enter");
+      }
+    });
+  });
+}
+
+async function undoLastCombatMove() {
+  if (!combatState.active || !combatState.history || combatState.history.length === 0) return;
+  const last = combatState.history.pop();
+
+  const entry = combatState.entries.find((e) => e.itemId === last.itemId);
+  if (entry) {
+    entry.rhumbsUsed = last.prevRhumbsUsed;
+    entry.feetUsed = last.prevFeetUsed;
+  }
+
+  await OBR.scene.items.updateItems([last.itemId], (items) => {
+    for (const item of items) {
+      item.position = last.prevPos;
+      item.rotation = last.prevRot;
+    }
+  });
+
+  await saveCombatState();
+  await OBR.notification.show("Последний ход отменён", "INFO");
+}
+
 function initUI() {
+  // Вкладки
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+      document.querySelectorAll(".tab-content").forEach((c) => c.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add("active");
+    });
+  });
+
+  // Списки ветра
   const windSelect = document.getElementById("windSelect");
   RHUMBS.forEach((name, idx) => {
     const opt = document.createElement("option");
@@ -328,16 +749,27 @@ function initUI() {
     forceSelect.appendChild(opt);
   });
 
+  // Списки кораблей (Навигация + Привязка)
   const shipSelect = document.getElementById("shipSelect");
+  const bindShipType = document.getElementById("bindShipType");
   Object.entries(SHIPS).forEach(([key, ship]) => {
     const opt = document.createElement("option");
     opt.value = key;
     opt.textContent = ship.name;
     shipSelect.appendChild(opt);
+
+    if (key !== "none") {
+      const opt2 = document.createElement("option");
+      opt2.value = key;
+      opt2.textContent = ship.name;
+      bindShipType.appendChild(opt2);
+    }
   });
   shipSelect.value = selectedShipId;
+  bindShipType.value = "brigantine";
   document.getElementById("turnRateLabel").textContent = SHIPS[selectedShipId].turn;
 
+  // События вкладки Навигация
   windSelect.addEventListener("change", async (e) => {
     if (!isGM) return;
     currentWindFrom = Number(e.target.value);
@@ -394,31 +826,104 @@ function initUI() {
     updateRoomUI();
     await OBR.room.setMetadata({ [WIND_DIR_KEY]: dir, [WIND_FORCE_KEY]: force });
   });
+
+  // События вкладки Бой
+  document.getElementById("bindShipBtn").addEventListener("click", async () => {
+    if (selectedTokenIds.length !== 1) return;
+    const targetId = selectedTokenIds[0];
+    const typeId = bindShipType.value;
+    const nameInput = document.getElementById("bindShipName");
+    const shipData = createShipData(typeId, nameInput.value);
+
+    await OBR.scene.items.updateItems([targetId], (items) => {
+      for (const item of items) {
+        item.metadata[SHIP_DATA_KEY] = shipData;
+      }
+    });
+
+    nameInput.value = "";
+    await OBR.notification.show(`Привязан корабль: ${shipData.name}`, "SUCCESS");
+  });
+
+  document.getElementById("backToListBtn").addEventListener("click", closeShipCard);
+
+  document.getElementById("focusShipBtn").addEventListener("click", async () => {
+    if (!openShipItemId) return;
+    const bounds = await OBR.scene.items.getItemBounds([openShipItemId]);
+    await OBR.viewport.animateToBounds({
+      min: { x: bounds.min.x - 250, y: bounds.min.y - 250 },
+      max: { x: bounds.max.x + 250, y: bounds.max.y + 250 }
+    });
+  });
+
+  document.getElementById("unbindShipBtn").addEventListener("click", async () => {
+    if (!openShipItemId) return;
+    const idToRemove = openShipItemId;
+    await OBR.scene.items.updateItems([idToRemove], (items) => {
+      for (const item of items) {
+        delete item.metadata[SHIP_DATA_KEY];
+      }
+    });
+    if (combatState.entries.some((e) => e.itemId === idToRemove)) {
+      combatState.entries = combatState.entries.filter((e) => e.itemId !== idToRemove);
+      await saveCombatState();
+    }
+    closeShipCard();
+    await OBR.notification.show("Корабль отвязан от фишки", "INFO");
+  });
+
+  document.getElementById("startCombatBtn").addEventListener("click", async () => {
+    combatState = {
+      active: true,
+      round: 1,
+      entries: sceneShips.map((item) => ({
+        itemId: item.id,
+        initiative: Math.floor(Math.random() * 20) + 1,
+        rhumbsUsed: 0,
+        feetUsed: 0
+      })).sort((a, b) => b.initiative - a.initiative),
+      history: []
+    };
+    await saveCombatState();
+  });
+
+  document.getElementById("endCombatBtn").addEventListener("click", async () => {
+    combatState = { active: false, round: 1, entries: [], history: [] };
+    await saveCombatState();
+  });
+
+  document.getElementById("nextRoundBtn").addEventListener("click", async () => {
+    combatState.round = (combatState.round || 1) + 1;
+    for (const e of combatState.entries) {
+      e.rhumbsUsed = 0;
+      e.feetUsed = 0;
+    }
+    combatState.history = [];
+    await saveCombatState();
+  });
+
+  document.getElementById("rollAllInitBtn").addEventListener("click", async () => {
+    for (const e of combatState.entries) {
+      e.initiative = Math.floor(Math.random() * 20) + 1;
+    }
+    combatState.entries.sort((a, b) => b.initiative - a.initiative);
+    await saveCombatState();
+  });
+
+  document.getElementById("undoMoveBtn").addEventListener("click", undoLastCombatMove);
+
+  // Ctrl+Z внутри окна плагина для отмены последнего боевого хода
+  window.addEventListener("keydown", (e) => {
+    const tag = document.activeElement?.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA") return;
+    if ((e.ctrlKey || e.metaKey) && e.code === "KeyZ" && combatState.active) {
+      e.preventDefault();
+      undoLastCombatMove();
+    }
+  });
 }
 
-function buildRulerItems(lineId, labelId, startPos, endPos, text, color) {
-  const line = buildCurve()
-    .id(lineId)
-    .points([startPos, endPos])
-    .strokeColor(color || "#6ea8fe")
-    .strokeWidth(4)
-    .strokeDash([10, 6])
-    .fillOpacity(0)
-    .disableHit(true)
-    .build();
-
-  const label = buildLabel()
-    .id(labelId)
-    .position({ x: endPos.x, y: endPos.y - 32 })
-    .plainText(text)
-    .backgroundColor("#181c28")
-    .backgroundOpacity(0.9)
-    .disableHit(true)
-    .build();
-
-  return [line, label];
-}
-
+// ---------- КОНТЕКСТНОЕ МЕНЮ (НОС КОРАБЛЯ) ----------
 
 async function setupContextMenu() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
@@ -441,7 +946,6 @@ async function setupContextMenu() {
     async onClick(context) {
       try {
         const targetIds = new Set(context.items.map((i) => i.id));
-
         const existingArrows = await OBR.scene.items.getItems(
           (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
         );
@@ -508,7 +1012,6 @@ async function setupContextMenu() {
     ],
     async onClick(context) {
       const targetIds = new Set(context.items.map((i) => i.id));
-
       const existingArrows = await OBR.scene.items.getItems(
         (item) => targetIds.has(item.metadata?.[BOW_ARROW_FOR_KEY])
       );
@@ -526,6 +1029,8 @@ async function setupContextMenu() {
     }
   });
 }
+
+// ---------- ПОДПИСИ И СИНХРОНИЗАЦИЯ ЛИНЕЙКИ ----------
 
 function buildLabelItem(labelId, endPos, text) {
   return buildLabel()
@@ -581,6 +1086,8 @@ function setupBroadcastListener() {
   });
 }
 
+// ---------- ИНСТРУМЕНТ КОМПАСА ----------
+
 async function setupTool() {
   const iconUrl = new URL("./icon.svg", window.location.href).href;
 
@@ -591,11 +1098,19 @@ async function setupTool() {
   });
 
   let startPos = null;
-  let lastEndPos = null;
-  let lastDeg = 0;
-  let lastShiftKey = false;
   let draggedItemId = null;
   let draggedBowOffset = 0;
+  let draggedInitialRot = 0;
+  let draggedInitialHeadingDeg = 0;
+  let draggedShipData = null;
+  let draggedCombatEntry = null;
+
+  let lastFinalPos = null;
+  let lastAppliedDeg = 0;
+  let lastTurnCostRhumbs = 0;
+  let lastMovedFeet = 0;
+  let lastShiftKey = false;
+
   let interaction = null;
   let isPrivateDrag = false;
   let lastLocalUpdate = 0;
@@ -616,6 +1131,7 @@ async function setupTool() {
         }
       }
     ],
+
     async onToolDragStart(_, event) {
       const target = event.target;
       const interactionItems = [];
@@ -627,15 +1143,28 @@ async function setupTool() {
           typeof target.metadata?.[BOW_OFFSET_KEY] === "number"
             ? target.metadata[BOW_OFFSET_KEY]
             : 0;
+        draggedInitialRot = target.rotation || 0;
+        draggedInitialHeadingDeg = ((draggedInitialRot - draggedBowOffset) % 360 + 360) % 360;
+        draggedShipData = target.metadata?.[SHIP_DATA_KEY] || null;
+        draggedCombatEntry = (combatState.active && draggedShipData)
+          ? (combatState.entries.find((e) => e.itemId === target.id) || null)
+          : null;
         startPos = { ...target.position };
         interactionItems.push(target);
       } else {
         draggedItemId = null;
         draggedBowOffset = 0;
+        draggedInitialRot = 0;
+        draggedInitialHeadingDeg = 0;
+        draggedShipData = null;
+        draggedCombatEntry = null;
         startPos = event.pointerPosition;
       }
 
-      lastEndPos = null;
+      lastFinalPos = null;
+      lastAppliedDeg = draggedInitialHeadingDeg;
+      lastTurnCostRhumbs = 0;
+      lastMovedFeet = 0;
       lastShiftKey = Boolean(event.shiftKey);
       lastLocalUpdate = 0;
       lastBroadcast = 0;
@@ -670,46 +1199,133 @@ async function setupTool() {
 
     onToolDragMove(_, event) {
       if (!startPos) return;
-      const endPos = event.pointerPosition;
-      const dx = endPos.x - startPos.x;
-      const dy = endPos.y - startPos.y;
-      const pxDist = Math.hypot(dx, dy);
+      const pointerPos = event.pointerPosition;
+      const dx = pointerPos.x - startPos.x;
+      const dy = pointerPos.y - startPos.y;
+      const rawPxDist = Math.hypot(dx, dy);
 
-      const deg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
-      const rhumbIndex = Math.round(deg / 11.25) % 32;
+      const rawDeg = ((Math.atan2(dx, -dy) * 180) / Math.PI + 360) % 360;
       const rotateOnly = Boolean(event.shiftKey);
 
-      lastEndPos = endPos;
-      lastDeg = deg;
+      let appliedDeg = rawDeg;
+      let finalPos = pointerPos;
+      let turnCostRhumbs = 0;
+      let movedFeet = Math.round((rawPxDist / gridDpi) * feetPerCell);
+      let speedLine = "";
+      let extraLine = "";
+
+      if (draggedShipData && draggedCombatEntry) {
+        // БОЕВОЙ РЕЖИМ: ограничиваем угол поворота и дальность хода за раунд
+        const basePerf = computeShipPerformance(draggedShipData, currentWindForce, 0, 0);
+        const usedTurn = draggedCombatEntry.rhumbsUsed || 0;
+        const usedFeet = draggedCombatEntry.feetUsed || 0;
+        const remTurn = Math.max(0, basePerf.effectiveTurnRate - usedTurn);
+        const maxTurnDeg = remTurn * 11.25;
+
+        const degDiff = ((rawDeg - draggedInitialHeadingDeg + 540) % 360) - 180;
+        const clampedDegDiff = Math.max(-maxTurnDeg, Math.min(maxTurnDeg, degDiff));
+        const turnLimited = Math.abs(degDiff) > maxTurnDeg + 0.5;
+
+        appliedDeg = (draggedInitialHeadingDeg + clampedDegDiff + 360) % 360;
+        const appliedRhumb = Math.round(appliedDeg / 11.25) % 32;
+        turnCostRhumbs = Math.min(remTurn, Math.round(Math.abs(clampedDegDiff) / 11.25));
+
+        let windDiff = Math.abs(appliedRhumb - currentWindFrom);
+        if (windDiff > 16) windDiff = 32 - windDiff;
+        const pos = getPointOfSail(windDiff);
+
+        const totalTurnThisRound = usedTurn + turnCostRhumbs;
+        const perf = computeShipPerformance(draggedShipData, currentWindForce, pos.col, totalTurnThisRound);
+
+        const maxFeetThisRound = perf.feetPerMin < 0 ? Math.abs(perf.feetPerMin) : Math.max(0, perf.feetPerMin);
+        const remFeet = Math.max(0, maxFeetThisRound - usedFeet);
+        const maxPx = (remFeet / feetPerCell) * gridDpi;
+
+        if (rotateOnly) {
+          finalPos = startPos;
+          movedFeet = 0;
+        } else {
+          const clampedPx = Math.min(rawPxDist, maxPx);
+          const rad = (appliedDeg * Math.PI) / 180;
+          finalPos = {
+            x: startPos.x + Math.sin(rad) * clampedPx,
+            y: startPos.y - Math.cos(rad) * clampedPx
+          };
+          movedFeet = Math.round((clampedPx / gridDpi) * feetPerCell);
+        }
+
+        const penaltyNote = perf.turnPenaltyFt > 0 ? `, −${perf.turnPenaltyFt} поворот` : "";
+        speedLine = perf.isDrifting
+          ? `Дрейф: ${perf.knots} узл. (${Math.abs(perf.feetPerMin)} фт/мин)`
+          : `Скорость: ${perf.knots} узл. (${perf.feetPerMin} фт/мин${penaltyNote})`;
+
+        const turnTag = `Поворот: ${totalTurnThisRound}/${basePerf.effectiveTurnRate} румб.${turnLimited ? " (макс)" : ""}`;
+        extraLine = rotateOnly
+          ? `${turnTag} • На месте (Shift)`
+          : `${turnTag}\nХод: ${usedFeet + movedFeet} / ${maxFeetThisRound} фт`;
+
+      } else if (draggedShipData) {
+        // ВНЕ БОЯ, но фишка с привязанным кораблём — применяем ВСЕ штрафы судна!
+        const rhumbIdx = Math.round(appliedDeg / 11.25) % 32;
+        let windDiff = Math.abs(rhumbIdx - currentWindFrom);
+        if (windDiff > 16) windDiff = 32 - windDiff;
+        const pos = getPointOfSail(windDiff);
+        const perf = computeShipPerformance(draggedShipData, currentWindForce, pos.col, 0);
+
+        speedLine = perf.isDrifting
+          ? `Дрейф: ${perf.knots} узл. (${perf.feetPerMin} фт/мин) • Пов. ${perf.effectiveTurnRate}`
+          : `Скорость: ${perf.knots} узл. (${perf.feetPerMin} фт/мин) • Пов. ${perf.effectiveTurnRate}`;
+
+        if (rotateOnly) {
+          finalPos = startPos;
+          movedFeet = 0;
+        }
+        extraLine = rotateOnly ? "Поворот на месте (Shift)" : `${movedFeet} фт • ${getRangeBand(movedFeet)}`;
+      } else {
+        // Свободное измерение без привязанного корабля
+        const rhumbIdx = Math.round(appliedDeg / 11.25) % 32;
+        let windDiff = Math.abs(rhumbIdx - currentWindFrom);
+        if (windDiff > 16) windDiff = 32 - windDiff;
+        const pos = getPointOfSail(windDiff);
+        speedLine = getPresetSpeedText(pos.col);
+
+        if (rotateOnly) {
+          finalPos = startPos;
+          movedFeet = 0;
+        }
+        extraLine = rotateOnly ? "Поворот на месте (Shift)" : `${movedFeet} фт • ${getRangeBand(movedFeet)}`;
+      }
+
+      const finalRhumb = Math.round(appliedDeg / 11.25) % 32;
+      let finalWindDiff = Math.abs(finalRhumb - currentWindFrom);
+      if (finalWindDiff > 16) finalWindDiff = 32 - finalWindDiff;
+      const finalPosOfSail = getPointOfSail(finalWindDiff);
+
+      lastFinalPos = finalPos;
+      lastAppliedDeg = appliedDeg;
+      lastTurnCostRhumbs = turnCostRhumbs;
+      lastMovedFeet = movedFeet;
       lastShiftKey = rotateOnly;
 
-      let diff = Math.abs(rhumbIndex - currentWindFrom);
-      if (diff > 16) diff = 32 - diff;
-
-      const pos = getPointOfSail(diff);
-      const speedLine = getSpeedText(pos.col);
-
-      const feet = Math.round((pxDist / gridDpi) * feetPerCell);
-      const rangeBand = getRangeBand(feet);
-
       const lines = [
-        `${RHUMBS[rhumbIndex]} (${deg.toFixed(1)}°)`,
-        `${diff} румб. от ветра • ${pos.name}`
+        `${RHUMBS[finalRhumb]} (${appliedDeg.toFixed(1)}°)`,
+        `${finalWindDiff} румб. от ветра • ${finalPosOfSail.name}`
       ];
       if (speedLine) lines.push(speedLine);
-      lines.push(rotateOnly ? "Поворот на месте (Shift)" : `${feet} фт • ${rangeBand}`);
+      if (extraLine) lines.push(extraLine);
       const text = lines.join("\n");
 
-      const nextRot = (deg + draggedBowOffset + 360) % 360;
+      const nextRot = (appliedDeg + draggedBowOffset + 360) % 360;
+      const labelAnchor = rotateOnly ? pointerPos : finalPos;
 
       if (interaction) {
         const [update] = interaction;
         update((drafts) => {
           for (const item of drafts) {
             if (item.id === lineId) {
-              item.points = [startPos, endPos];
-            } else if (draggedItemId && item.id === draggedItemId && pxDist > 5) {
-              item.position = rotateOnly ? startPos : endPos;
+              item.points = [startPos, rotateOnly ? pointerPos : finalPos];
+            } else if (draggedItemId && item.id === draggedItemId && rawPxDist > 5) {
+              item.position = rotateOnly ? startPos : finalPos;
               item.rotation = nextRot;
             }
           }
@@ -723,9 +1339,9 @@ async function setupTool() {
         OBR.scene.local.updateItems(idsToUpdate, (items) => {
           for (const item of items) {
             if (item.id === lineId) {
-              item.points = [startPos, endPos];
+              item.points = [startPos, rotateOnly ? pointerPos : finalPos];
             } else if (item.id === labelId) {
-              item.position = { x: endPos.x, y: endPos.y - 32 };
+              item.position = { x: labelAnchor.x, y: labelAnchor.y - 32 };
               item.text.plainText = text;
             }
           }
@@ -737,7 +1353,7 @@ async function setupTool() {
         didBroadcast = true;
         OBR.broadcast.sendMessage(
           BROADCAST_CHANNEL,
-          { type: "update", playerId: myPlayerId, endPos, text },
+          { type: "update", playerId: myPlayerId, endPos: labelAnchor, text },
           { destination: "REMOTE" }
         );
       }
@@ -745,17 +1361,23 @@ async function setupTool() {
 
     async onToolDragEnd(_, event) {
       const itemIdToMove = draggedItemId;
-      const targetPos = lastEndPos;
-      const targetDeg = lastDeg;
+      const targetPos = lastFinalPos;
+      const targetDeg = lastAppliedDeg;
       const originPos = startPos;
+      const originRot = draggedInitialRot;
       const bowOffset = draggedBowOffset;
+      const turnSpent = lastTurnCostRhumbs;
+      const feetSpent = lastMovedFeet;
       const rotateOnly = Boolean(event?.shiftKey ?? lastShiftKey);
+      const combatEntry = draggedCombatEntry;
       const activeInteraction = interaction;
       const wasPrivate = isPrivateDrag;
 
       startPos = null;
-      lastEndPos = null;
+      lastFinalPos = null;
       draggedItemId = null;
+      draggedShipData = null;
+      draggedCombatEntry = null;
       interaction = null;
       isPrivateDrag = false;
 
@@ -778,15 +1400,40 @@ async function setupTool() {
 
       if (itemIdToMove && targetPos && originPos) {
         const movedPx = Math.hypot(targetPos.x - originPos.x, targetPos.y - originPos.y);
-        if (movedPx > 5) {
+        const nextRot = (targetDeg + bowOffset + 360) % 360;
+        const rotChanged = Math.abs(((nextRot - originRot + 540) % 360) - 180) > 0.5;
+
+        if (movedPx > 2 || rotChanged) {
           await OBR.scene.items.updateItems([itemIdToMove], (items) => {
             for (const item of items) {
               if (!rotateOnly) {
                 item.position = targetPos;
               }
-              item.rotation = (targetDeg + bowOffset + 360) % 360;
+              item.rotation = nextRot;
             }
           });
+
+          // Списываем румбы и футы в бою + сохраняем снимок для Отмены
+          if (combatState.active && combatEntry) {
+            const liveEntry = combatState.entries.find((e) => e.itemId === itemIdToMove);
+            if (liveEntry) {
+              combatState.history = combatState.history || [];
+              combatState.history.push({
+                itemId: itemIdToMove,
+                prevPos: originPos,
+                prevRot: originRot,
+                prevRhumbsUsed: liveEntry.rhumbsUsed || 0,
+                prevFeetUsed: liveEntry.feetUsed || 0
+              });
+              if (combatState.history.length > 20) combatState.history.shift();
+
+              liveEntry.rhumbsUsed = (liveEntry.rhumbsUsed || 0) + turnSpent;
+              if (!rotateOnly) {
+                liveEntry.feetUsed = (liveEntry.feetUsed || 0) + feetSpent;
+              }
+              await saveCombatState();
+            }
+          }
         }
       }
     },
@@ -795,8 +1442,10 @@ async function setupTool() {
       const wasPrivate = isPrivateDrag;
 
       startPos = null;
-      lastEndPos = null;
+      lastFinalPos = null;
       draggedItemId = null;
+      draggedShipData = null;
+      draggedCombatEntry = null;
       isPrivateDrag = false;
 
       if (interaction) {
@@ -820,11 +1469,43 @@ async function setupTool() {
   });
 }
 
+// ---------- СИНХРОНИЗАЦИЯ СЦЕНЫ И КОМНАТЫ ----------
+
 function syncFromMetadata(meta) {
   if (typeof meta[WIND_DIR_KEY] === "number") currentWindFrom = meta[WIND_DIR_KEY];
   if (typeof meta[WIND_FORCE_KEY] === "number") currentWindForce = meta[WIND_FORCE_KEY];
   if (typeof meta[FEET_PER_CELL_KEY] === "number") feetPerCell = meta[FEET_PER_CELL_KEY];
+  if (meta[COMBAT_STATE_KEY] && typeof meta[COMBAT_STATE_KEY] === "object") {
+    combatState = {
+      active: Boolean(meta[COMBAT_STATE_KEY].active),
+      round: meta[COMBAT_STATE_KEY].round || 1,
+      entries: Array.isArray(meta[COMBAT_STATE_KEY].entries) ? meta[COMBAT_STATE_KEY].entries : [],
+      history: Array.isArray(meta[COMBAT_STATE_KEY].history) ? meta[COMBAT_STATE_KEY].history : []
+    };
+  }
   updateRoomUI();
+  renderCombatTracker();
+  renderBoundShipsList();
+  renderShipCard();
+}
+
+function handleSceneItems(items) {
+  sceneShips = items.filter((i) => i.metadata && i.metadata[SHIP_DATA_KEY]);
+  updateSelectionUI();
+  renderBoundShipsList();
+  renderCombatTracker();
+  renderShipCard();
+}
+
+async function refreshSceneShips() {
+  if (!(await OBR.scene.isReady())) {
+    sceneShips = [];
+    renderBoundShipsList();
+    renderCombatTracker();
+    return;
+  }
+  const items = await OBR.scene.items.getItems();
+  handleSceneItems(items);
 }
 
 OBR.onReady(async () => {
@@ -833,16 +1514,32 @@ OBR.onReady(async () => {
   myPlayerId = OBR.player.id;
   isGM = (await OBR.player.getRole()) === "GM";
   myPlayerColor = (await OBR.player.getColor()) || "#6ea8fe";
+  selectedTokenIds = (await OBR.player.getSelection()) || [];
   applyRolePermissions();
+  updateSelectionUI();
 
   OBR.player.onChange((player) => {
     isGM = player.role === "GM";
     myPlayerColor = player.color || "#6ea8fe";
+    selectedTokenIds = player.selection || [];
     applyRolePermissions();
+    updateSelectionUI();
   });
 
   syncFromMetadata(await OBR.room.getMetadata());
   OBR.room.onMetadataChange(syncFromMetadata);
+
+  await refreshSceneShips();
+  OBR.scene.onReadyChange((ready) => {
+    if (ready) refreshSceneShips();
+    else {
+      sceneShips = [];
+      closeShipCard();
+      renderBoundShipsList();
+      renderCombatTracker();
+    }
+  });
+  OBR.scene.items.onChange(handleSceneItems);
 
   setupBroadcastListener();
   await setupContextMenu();
